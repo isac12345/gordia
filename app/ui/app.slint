@@ -1,0 +1,67 @@
+import { Slider, LineEdit } from "std-widgets.slint";
+component Btn inherits Rectangle {
+    in property <string> text; in property <bool> danger; in property <bool> enabled: true; callback tap;
+    height: 52px; border-radius: 18px; opacity: enabled ? 1 : 0.4;
+    background: danger ? #3a121e : ta.pressed ? #8c2338 : #b83248;
+    border-width: danger ? 1px : 0px; border-color: #ff8a75;
+    Text { text: root.text; color: #fff7f1; font-size: 15px; font-weight: 600; }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.tap(); } }
+}
+component Label inherits Text { color: #f5efe9; font-size: 15px; wrap: word-wrap; }
+export component App inherits Window {
+    background: #0b090c;
+    in property <string> status: "Belum terhubung";
+    in property <string> size-text: "Hubungkan dulu";
+    in property <bool> busy;
+    in property <bool> ready;
+    in property <int> countdown;
+    in-out property <int> tab;
+    in-out property <float> anim: 1;
+    in-out property <float> pct: 10;
+    callback pair(string, string); callback connect(string); callback apply-anim(); callback apply-size(); callback keep(); callback revert(); callback preview();
+    VerticalLayout {
+        if tab == 0: VerticalLayout {
+            alignment: start; spacing: 12px;
+            Image { source: @image-url("../assets/hero.jpg"); image-fit: cover; height: 280px; }
+            VerticalLayout {
+                padding: 20px; spacing: 12px;
+                Label { text: "Gordia"; font-size: 40px; }
+                Label { text: root.status; color: #b7a6aa; }
+                Label { text: "Pairing: buka Wireless debugging dalam layar terbagi, lalu isi IP:port dan kode."; font-size: 13px; }
+                host := LineEdit { placeholder-text: "IP:port pairing"; }
+                code := LineEdit { placeholder-text: "Kode 6 digit"; }
+                Btn { text: "Pair"; enabled: !root.busy; tap => { root.pair(host.text, code.text); } }
+                port := LineEdit { placeholder-text: "IP:port wireless debugging"; }
+                Btn { text: "Hubungkan"; enabled: !root.busy; tap => { root.connect(port.text); } }
+            }
+        }
+        if tab == 1: VerticalLayout {
+            alignment: start; padding: 20px; spacing: 14px;
+            Label { text: "Tweak"; font-size: 34px; }
+            Label { text: "Skala animasi: " + round(root.anim * 10) / 10 + "×"; }
+            Slider { minimum: 0; maximum: 2; value <=> root.anim; }
+            Btn { text: "Terapkan animasi"; enabled: root.ready && !root.busy; tap => { root.apply-anim(); } }
+            Label { text: "Downscale seluruh layar: " + round(root.pct) + "%"; }
+            Slider { minimum: 0; maximum: 50; value <=> root.pct; changed => { root.preview(); } }
+            Label { text: root.size-text; font-size: 24px; color: #ff6b78; }
+            Btn { text: "Terapkan resolusi"; enabled: root.ready && !root.busy; tap => { root.apply-size(); } }
+            if root.countdown > 0: Btn { text: "Pertahankan (" + root.countdown + ")"; tap => { root.keep(); } }
+        }
+        if tab == 2: VerticalLayout {
+            alignment: start; padding: 20px; spacing: 14px;
+            Label { text: "Perangkat"; font-size: 34px; }
+            Label { text: root.status; }
+            Btn { text: "Kembalikan ke nilai asli"; danger: true; enabled: root.ready && !root.busy; tap => { root.revert(); } }
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            height: 60px;
+            for name[i] in ["Beranda", "Tweak", "Perangkat"]: Rectangle {
+                background: #2a1019;
+                Rectangle { y: 0; height: 3px; background: root.tab == i ? #e5485d : transparent; }
+                Text { text: name; color: root.tab == i ? #f5efe9 : #b7a6aa; }
+                TouchArea { clicked => { root.tab = i; } }
+            }
+        }
+    }
+}
