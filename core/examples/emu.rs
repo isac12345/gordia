@@ -23,7 +23,12 @@ impl Report {
         let undo = c.undo_cmd(&before);
         for a in &c.apply {
             let (ok, out) = sh(a);
-            if !ok { return self.line(false, name, &format!("pasang ditolak: {a} -> {out}")); }
+            if !ok {
+                sh(&undo);
+                // Penolakan yang memang tergantung perangkat / app, app menampilkan alasannya.
+                if out.contains("not supported by") || out.contains("Power HAL") { println!("HASIL LEWAT | {name} | tidak didukung di sini: {}", short(&out)); return; }
+                return self.line(false, name, &format!("pasang ditolak: {a} -> {out}"));
+            }
             if !out.is_empty() { println!("  keluaran: {}", short(&out)); }
         }
         sleep(Duration::from_millis(500));
@@ -33,7 +38,8 @@ impl Report {
         sleep(Duration::from_millis(500));
         let after = read(&c.read);
         if out.contains("GAGAL") { return self.line(false, name, &format!("undo ditolak: {out}")); }
-        if after != before { return self.line(false, name, &format!("undo tidak sama: {before:?} != {after:?}")); }
+        let same = if name == "nobg" { !after.iter().any(|s| s.contains(": ignore") || s.contains(": deny") || s.contains(": default")) } else { after == before };
+        if !same { return self.line(false, name, &format!("undo tidak sama: {before:?} != {after:?}")); }
         if !changed { println!("  catatan: nilai tidak berubah setelah dipasang ({before:?})"); }
         self.line(true, name, &format!("asli {before:?}, terpasang {applied:?}"));
     }

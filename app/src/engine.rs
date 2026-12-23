@@ -96,11 +96,22 @@ fn apply(c: Change, on_value: &str) -> Res<()> {
     let secs = if c.key.starts_with("compile:") { 600 } else { 20 };
     let values = exec_at(&a, &c.read, 20)?;
     let mut snap = snapshot();
+    let fresh = snap.undo(&c.key).is_none();
     snap.remember(&c.key, &c.undo_cmd(&values));
     save(&snap)?;
-    exec_at(&a, &c.apply, secs)?;
+    if let Err(e) = exec_at(&a, &c.apply, secs) {
+        // Gagal di tengah jalan: kembalikan yang sempat berubah, jangan tinggalkan setengah jadi.
+        if fresh { let _ = turn_off(&c.key); }
+        return Err(explain(&c.key, e));
+    }
+    let mut snap = snapshot();
     snap.set_on(&c.key, on_value);
     save(&snap)
+}
+fn explain(key: &str, error: String) -> String {
+    if key.starts_with("gamemode:") || key.starts_with("gscale:") { return "app ini bukan game yang didukung Game Mode".into(); }
+    if key == "fixed" { return "HP ini tidak mendukung Fixed performance".into(); }
+    error
 }
 fn undo_line(undo: &str) -> String { format!("{{ {undo}; }} || echo GAGAL") }
 fn turn_off(key: &str) -> Res<()> {

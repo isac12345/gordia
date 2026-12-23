@@ -3,6 +3,10 @@
 set -x
 APK=android/app/build/outputs/apk/release/app-release.apk
 adb logcat -c
+# Emulator CI lambat; dialog "not responding" milik sistem menutupi layar.
+adb shell settings put global hide_error_dialogs 1
+sleep 45
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS
 adb install -r "$APK"
 for k in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $k 0; done
 adb shell am start -W -n id.gordia.app/.GordiaActivity

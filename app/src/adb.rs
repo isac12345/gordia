@@ -49,7 +49,12 @@ pub async fn run(dir: &Path, addr: &str, cmds: &[String]) -> Res<Vec<String>> {
     let mut out = Vec::new();
     for c in cmds {
         let r = libadb::shell::v2::exec(&mut conn, c, &mut rx).await.map_err(e)?;
-        if r.exit_code != 0 { return Err(format!("ditolak: {}", String::from_utf8_lossy(&r.stderr))); }
+        if r.exit_code != 0 {
+            // Satu baris saja: jejak Java yang panjang tidak berguna di layar.
+            let text = if r.stderr.is_empty() { &r.stdout } else { &r.stderr };
+            let why: String = String::from_utf8_lossy(text).lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("at ") && !l.starts_with("Exception occurred")).take(1).collect::<String>().chars().take(120).collect();
+            return Err(format!("ditolak HP: {why}"));
+        }
         out.push(String::from_utf8_lossy(&r.stdout).into_owned());
     }
     Ok(out)

@@ -114,5 +114,6 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: false
           script: |
+            adb shell settings put global hide_error_dialogs 1
             ./target/debug/examples/emu
             bash ci/emu-ui.sh

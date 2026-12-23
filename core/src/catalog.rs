@@ -53,7 +53,6 @@ pub const ALL: &[Tweak] = &[
     t("phantom", "Longgarkan phantom process", "Proses anak tidak gampang dibunuh", Config("activity_manager", "max_phantom_processes", "2147483647")),
     t("wifiscan", "Matikan scan Wi-Fi", "Berhenti scan saat Wi-Fi mati", Setting("global", "wifi_scan_always_enabled", "0")),
     t("blescan", "Matikan scan BLE", "Berhenti scan Bluetooth di latar", Setting("global", "ble_scan_always_enabled", "0")),
-    t("wifilat", "Wi-Fi latency rendah", "Untuk game online", Cmd("cmd wifi force-low-latency-mode enabled", "cmd wifi force-low-latency-mode disabled")),
     t("headsup", "Matikan popup notifikasi", "Tidak ada banner saat main", Setting("global", "heads_up_notifications_enabled", "0")),
     t("dnd", "Jangan Ganggu", "Senyapkan semua gangguan", Cmd("cmd notification set_dnd on", "cmd notification set_dnd off")),
     t("fb", "Matikan layanan Facebook bawaan", "Installer dan service pra-pasang", Disable(&["com.facebook.appmanager", "com.facebook.services", "com.facebook.system"])),
@@ -158,12 +157,12 @@ impl AppAction {
             AppKind::GpuDriver => Change::new(key, vec![gget("updatable_driver_production_opt_in_apps")],
                 vec![format!("settings put global updatable_driver_production_opt_in_apps {p}")],
                 |o| put_back("settings", "global", "updatable_driver_production_opt_in_apps", o.first().map_or("", |s| s))),
-            AppKind::Compile => Change::new(key, vec![], vec![format!("cmd package compile -m speed -f {p}")], move |_| format!("cmd package compile --reset {p}")),
+            AppKind::Compile => Change::new(key, vec![], vec![format!("cmd package compile -m speed -f {p}")], move |_| format!("cmd package compile -m verify -f {p}")),
             AppKind::NoBackground => Change::new(key, vec![format!("cmd appops get {p} RUN_ANY_IN_BACKGROUND")],
                 vec![format!("cmd appops set {p} RUN_ANY_IN_BACKGROUND ignore")],
                 move |o| {
                     let out = o.first().map_or("", |s| s);
-                    let mode = ["ignore", "deny", "allow"].into_iter().find(|m| out.contains(&format!("RUN_ANY_IN_BACKGROUND: {m}"))).unwrap_or("default");
+                    let mode = ["ignore", "deny"].into_iter().find(|m| out.contains(&format!("RUN_ANY_IN_BACKGROUND: {m}"))).unwrap_or("allow");
                     format!("cmd appops set {p} RUN_ANY_IN_BACKGROUND {mode}")
                 }),
             AppKind::Disable => Change::new(key, vec![], vec![format!("pm disable-user --user 0 {p}")], move |_| format!("pm enable {p}")),
@@ -190,6 +189,14 @@ mod tests {
         let c = Tweak::find("msa").unwrap().change(&dev("Xiaomi"));
         assert_eq!(c.apply, vec!["pm disable-user --user 0 com.miui.analytics"]);
         assert_eq!(c.undo_cmd(&[]), "pm enable com.miui.analytics");
+    }
+    #[test]
+    fn background_limit_restores_to_allow() {
+        let c = AppAction::find("nobg").unwrap().change("com.a.b").unwrap();
+        let none = vec!["No operations.\nDefault mode: allow".to_string()];
+        assert_eq!(c.undo_cmd(&none), "cmd appops set com.a.b RUN_ANY_IN_BACKGROUND allow");
+        let was = vec!["RUN_ANY_IN_BACKGROUND: ignore".to_string()];
+        assert_eq!(c.undo_cmd(&was), "cmd appops set com.a.b RUN_ANY_IN_BACKGROUND ignore");
     }
     #[test]
     fn rejects_shell_injection() {
