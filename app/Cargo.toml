@@ -9,10 +9,13 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 gordia-core = { path = "../core" }
 libadb = { version = "=0.9.0", features = ["tokio", "pairing", "host-keys"] }
+glow = "0.18"
+image = { version = "0.25", default-features = false, features = ["webp"] }
 tokio = { version = "1", features = ["rt", "net", "time"] }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "image-default-formats"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+i-slint-backend-android-activity = { version = "=1.19.1", default-features = false }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "image-default-formats", "backend-android-activity-06"] }
 jni = "0.21"
 

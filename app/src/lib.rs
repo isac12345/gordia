@@ -1,4 +1,5 @@
 mod adb;
+mod avatar;
 mod engine;
 #[cfg(target_os = "android")]
 mod android;
@@ -112,9 +113,11 @@ fn refresh(ui: &App) {
     ui.set_brand_tweaks(model(ALL.iter().filter(|t| t.brand.is_some()).map(item).collect()));
     ui.set_extreme_tweaks(model(ALL.iter().filter(|t| t.extreme).map(item).collect()));
     ui.set_dns(snap.on("dns").and_then(|v| v.parse().ok()).unwrap_or(-1));
-    if let Some(v) = snap.on("anim").and_then(|v| v.parse().ok()) { ui.set_anim(v); }
-    if ui.get_countdown() == 0 {
-        ui.set_pct(snap.on("size").and_then(|v| v.parse().ok()).unwrap_or(10.0));
+    if !ui.get_anim_dirty() {
+        if let Some(v) = snap.on("anim").and_then(|v| v.parse().ok()).or(s.anim) { ui.set_anim(v); }
+    }
+    if ui.get_countdown() == 0 && !ui.get_pct_dirty() {
+        ui.set_pct(snap.on("size").and_then(|v| v.parse().ok()).unwrap_or(0.0));
         ui.set_dpi_pct(snap.on("dpi").and_then(|v| v.parse().ok()).unwrap_or(100.0));
     }
     preview(ui);
@@ -183,29 +186,39 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
     let w = ui.as_weak();
     ui.on_preview(move || preview(&w.unwrap()));
     let w = ui.as_weak();
-    ui.on_apply_anim(move || {
-        let ui = w.unwrap();
-        let v = (ui.get_anim() * 10.0).round() / 10.0;
-        job(&ui, move || engine::set_anim(v), say);
-    });
-    let w = ui.as_weak();
     ui.on_set_dns(move |i| job(&w.unwrap(), move || engine::set_dns(i), say));
 
     // Hitung mundur 15 detik untuk ukuran layar dan DPI.
+    // `anim` dan `screen` (true = DPI) dijalankan berurutan dalam satu pekerjaan.
     let (w, t, p) = (ui.as_weak(), timer.clone(), pending.clone());
-    ui.on_apply_screen(move |is_dpi| {
+    let apply: Rc<dyn Fn(Option<f32>, Option<(bool, u32)>)> = Rc::new(move |anim, screen| {
         let ui = w.unwrap();
         if ui.get_countdown() > 0 { return toast(&ui, "Pertahankan atau tunggu dulu", false); }
-        let pct = if is_dpi { ui.get_dpi_pct() } else { ui.get_pct() }.round() as u32;
+        if ui.get_busy() { return; }
         let (w, t, p) = (ui.as_weak(), t.clone(), p.clone());
         // Timer dan Pending hanya hidup di thread UI, jadi hasil dijemput lewat timer pendek.
         let slot = std::sync::Arc::new(Mutex::new(None::<Pending>));
         let out = slot.clone();
         job(&ui, move || {
-            let r = if is_dpi { engine::set_density(pct) } else { engine::set_size(pct) }?;
-            if let Ok(mut s) = out.lock() { *s = Some(r); }
-            Ok(())
-        }, |ui, ()| ui.set_countdown(14));
+            let mut done = Vec::new();
+            if let Some(v) = anim { done.push(engine::set_anim(v)?); }
+            match screen {
+                // Nilai asli (0% turun / 100% DPI) cukup dikembalikan, tanpa hitung mundur.
+                Some((false, 0)) => done.push(engine::reset_screen("size")?),
+                Some((true, 100)) => done.push(engine::reset_screen("dpi")?),
+                Some((is_dpi, pct)) => {
+                    let r = if is_dpi { engine::set_density(pct) } else { engine::set_size(pct) }?;
+                    if let Ok(mut s) = out.lock() { *s = Some(r); }
+                }
+                None => {}
+            }
+            Ok(done.join(" · "))
+        }, move |ui, m| {
+            if anim.is_some() { ui.set_anim_dirty(false); }
+            if matches!(screen, Some((false, _))) { ui.set_pct_dirty(false); }
+            if matches!(screen, Some((false, 1..))) || matches!(screen, Some((true, v)) if v != 100) { ui.set_countdown(14); }
+            if !m.is_empty() { say(ui, m); }
+        });
         let poll = t.clone();
         poll.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
             let Some(ui) = w.upgrade() else { return };
@@ -227,6 +240,20 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
             }
         });
     });
+    let (w, run) = (ui.as_weak(), apply.clone());
+    ui.on_apply_home(move || {
+        let ui = w.unwrap();
+        let anim = ui.get_anim_dirty().then(|| (ui.get_anim() * 10.0).round() / 10.0);
+        let size = ui.get_pct_dirty().then(|| (false, ui.get_pct().round() as u32));
+        if anim.is_none() && size.is_none() { return toast(&ui, "Ketuk kartu di atas untuk memilih nilai dulu", false); }
+        run(anim, size);
+    });
+    let w = ui.as_weak();
+    ui.on_apply_screen(move |is_dpi| {
+        let ui = w.unwrap();
+        let pct = if is_dpi { ui.get_dpi_pct() } else { ui.get_pct() }.round() as u32;
+        apply(None, Some((is_dpi, pct)));
+    });
     let w = ui.as_weak();
     ui.on_keep(move || {
         // Hitungan berhenti hanya setelah HP benar-benar menerima perintah.
@@ -243,5 +270,6 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
     });
     ui.on_back_state(|v| CAN_BACK.store(v, Ordering::Relaxed));
     refresh(&ui);
+    avatar::attach(&ui);
     ui.run()
 }

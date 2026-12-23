@@ -12,6 +12,8 @@ pub struct State {
     pub size: Option<(u32, u32)>,
     pub density: Option<u32>,
     pub apps: Vec<String>,
+    /// Skala animasi HP saat tersambung.
+    pub anim: Option<f32>,
 }
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -65,6 +67,7 @@ pub fn connect(addr: &str) -> Res<String> {
         "pm list packages -e",
         "echo \"$(getprop ro.gfx.driver.0)$(getprop ro.gfx.driver.1)\"",
         "pm list packages -e -3",
+        "settings get global animator_duration_scale",
     ].iter().map(|s| s.to_string()).collect();
     let out = exec_at(addr, &cmds, 30)?;
     let packages = |s: &str| s.lines().filter_map(|l| l.trim().strip_prefix("package:")).map(String::from).collect::<Vec<_>>();
@@ -82,6 +85,7 @@ pub fn connect(addr: &str) -> Res<String> {
     *lock(&STATE) = Some(State {
         addr: addr.into(), model: model.clone(), device: Some(dev),
         size: physical_size(&out[3]), density: physical_density(&out[4]), apps,
+        anim: Some(out[9].trim().parse().unwrap_or(1.0)),
     });
     Ok(format!("Terhubung: {model}"))
 }
@@ -178,6 +182,13 @@ pub fn set_density(pct: u32) -> Res<Pending> {
     let phys = state().density.ok_or("DPI HP tidak terbaca")?;
     let before = guarded_apply(density_change(phys * pct.clamp(80, 120) / 100), &pct.to_string())?;
     Ok(Pending { key: "dpi", before })
+}
+/// Kembali ke resolusi / DPI semula (tanpa hitung mundur).
+pub fn reset_screen(key: &str) -> Res<String> {
+    let _g = lock(&BUSY);
+    let name = if key == "dpi" { "DPI" } else { "Resolusi" };
+    turn_off(key)?;
+    Ok(format!("{name} kembali semula"))
 }
 pub fn keep() -> Res<String> {
     let _g = lock(&BUSY);

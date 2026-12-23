@@ -24,6 +24,16 @@ use ndk_08 as ndk;
 use ndk_09 as ndk;
 
 pub use android_activity::AndroidApp;
+
+// Gordia: posisi jari terakhir (koordinat logis), dibaca oleh penggambar karakter.
+static TOUCH: Mutex<Option<(f32, f32, bool, std::time::Instant)>> = Mutex::new(None);
+pub(crate) fn record_touch(x: f32, y: f32, down: bool) {
+    if let Ok(mut t) = TOUCH.lock() { *t = Some((x, y, down, std::time::Instant::now())); }
+}
+/// (x, y, sedang menempel, waktu)
+pub fn last_touch() -> Option<(f32, f32, bool, std::time::Instant)> {
+    TOUCH.lock().ok().and_then(|t| *t)
+}
 use android_activity::PollEvent;
 use androidwindowadapter::AndroidWindowAdapter;
 use core::ops::ControlFlow;

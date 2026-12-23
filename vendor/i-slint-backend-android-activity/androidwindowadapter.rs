@@ -345,6 +345,12 @@ impl AndroidWindowAdapter {
                 InputEvent::MotionEvent(motion_event) => {
                     let offset = self.offset.get();
                     let scale = self.window.scale_factor();
+                    // Gordia: karakter di layar melirik ke jari, di mana pun disentuh.
+                    if let Some(p) = motion_event.pointers().next() {
+                        let l = pointer_logical_position(p.x(), p.y(), offset, scale);
+                        let up = matches!(motion_event.action(), MotionAction::Up | MotionAction::Cancel);
+                        crate::record_touch(l.x, l.y, !up);
+                    }
                     let touch_pos = |x: f32, y: f32| {
                         i_slint_core::lengths::logical_point_from_api(pointer_logical_position(
                             x, y, offset, scale,

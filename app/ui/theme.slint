@@ -1,22 +1,25 @@
-// Semua warna dan waktu gerak ada di sini. Ganti tema cukup ubah file ini.
+// Material You: semua warna dan waktu gerak ada di sini. Ganti tema cukup ubah file ini.
 export struct Item { id: string, name: string, desc: string, on: bool, locked: string, extreme: bool }
 
 export global Theme {
-    out property <color> ink: #0b090c;
-    out property <color> sheet: #171116f7;
-    out property <brush> glass: @linear-gradient(160deg, #5a1f3270 0%, #2a152099 45%, #17111699 100%);
-    out property <brush> glass-on: @linear-gradient(160deg, #b8324880 0%, #5a1f3299 100%);
-    out property <brush> rim: @linear-gradient(180deg, #f5efe94d 0%, #f5efe914 30%, #f5efe908 100%);
-    out property <brush> action: @linear-gradient(150deg, #cc3a55 0%, #8c2338 100%);
-    out property <color> carmine: #e5485d;
-    out property <color> bright: #ff6b78;
-    out property <color> ivory: #f5efe9;
-    out property <color> mauve: #b7a6aa;
-    out property <color> dim: #8d7c81;
-    out property <color> gold: #c9a678;
-    out property <color> ok: #9fd4b8;
-    out property <color> danger: #ff8a75;
-    out property <color> line: #f5efe91f;
+    out property <color> surface: #131014;
+    out property <color> surface-low: #1b161c;
+    out property <color> container: #211b22;
+    out property <color> container-high: #2c242d;
+    out property <color> container-highest: #372f39;
+    out property <color> primary: #ffb0c8;
+    out property <color> on-primary: #5e1132;
+    out property <color> primary-container: #7c2d4c;
+    out property <color> on-primary-container: #ffd9e3;
+    out property <color> secondary-container: #533f60;
+    out property <color> on-secondary-container: #f0dbfb;
+    out property <color> error-container: #93000a;
+    out property <color> on-error-container: #ffdad6;
+    out property <color> error: #ffb4ab;
+    out property <color> on-surface: #eae0e6;
+    out property <color> on-variant: #cec2ca;
+    out property <color> outline: #988d95;
+    out property <color> outline-variant: #4d444c;
 
     out property <duration> quick: 140ms;
     out property <duration> normal: 320ms;
