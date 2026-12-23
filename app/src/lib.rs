@@ -230,6 +230,7 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
     let w = ui.as_weak();
     ui.on_keep(move || {
         // Hitungan berhenti hanya setelah HP benar-benar menerima perintah.
+        job(&w.unwrap(), engine::keep, |ui, m| { ui.set_countdown(0); say(ui, m) });
     });
     let (w, t, p) = (ui.as_weak(), timer, pending);
     ui.on_revert(move || {
