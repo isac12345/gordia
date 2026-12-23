@@ -1,67 +1,414 @@
-import { Slider, LineEdit } from "std-widgets.slint";
-component Btn inherits Rectangle {
-    in property <string> text; in property <bool> danger; in property <bool> enabled: true; callback tap;
-    height: 52px; border-radius: 18px; opacity: enabled ? 1 : 0.4;
-    background: danger ? #3a121e : ta.pressed ? #8c2338 : #b83248;
-    border-width: danger ? 1px : 0px; border-color: #ff8a75;
-    Text { text: root.text; color: #fff7f1; font-size: 15px; font-weight: 600; }
-    ta := TouchArea { enabled: root.enabled; clicked => { root.tap(); } }
+import "../assets/fonts/Inter-Regular.ttf";
+import "../assets/fonts/Inter-SemiBold.ttf";
+import "../assets/fonts/InstrumentSerif-Regular.ttf";
+import { Theme, Item } from "theme.slint";
+import { Label, Caption, Title, Section, Reveal, Press, Button, Toggle, TweakRow, Slider, Field, Spinner, Sheet, Scroll } from "widgets.slint";
+export { Item }
+
+component NavIcon inherits Path {
+    in property <int> kind;
+    in property <color> tint;
+    width: 24px; height: 24px; viewbox-width: 24; viewbox-height: 24;
+    stroke: tint; stroke-width: 1.8px; fill: transparent;
+    commands: kind == 0 ? "M 3 11 L 12 3 L 21 11 M 5 10 L 5 21 L 19 21 L 19 10"
+        : kind == 1 ? "M 4 7 L 14 7 M 18 7 L 20 7 M 4 17 L 6 17 M 10 17 L 20 17 M 16 4 L 16 10 M 8 14 L 8 20"
+        : "M 7 2 L 17 2 L 17 22 L 7 22 Z M 10 18 L 14 18";
 }
-component Label inherits Text { color: #f5efe9; font-size: 15px; wrap: word-wrap; }
+
+component Chip inherits Press {
+    in property <string> text;
+    in property <bool> on;
+    height: 40px; radius: 20px; fill: on ? Theme.action : Theme.glass;
+    Text { text: root.text; color: Theme.ivory; font-size: 13px; font-weight: 600; }
+}
+
+component Info inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    height: 30px;
+    Caption { text: root.name; vertical-alignment: center; }
+    Label { text: root.value; horizontal-alignment: right; vertical-alignment: center; overflow: elide; wrap: no-wrap; }
+}
+
+component Card inherits Rectangle {
+    border-radius: 24px; background: Theme.glass; border-width: 1px; border-color: #f5efe926;
+    height: box.preferred-height;
+    box := VerticalLayout { padding: 18px; spacing: 10px; @children }
+}
+
 export component App inherits Window {
-    background: #0b090c;
-    in property <string> status: "Belum terhubung";
-    in property <string> size-text: "Hubungkan dulu";
-    in property <bool> busy;
+    title: "Gordia";
+    background: Theme.ink;
+    default-font-family: "Inter";
+    preferred-width: 392px; preferred-height: 852px;
+
     in property <bool> ready;
+    in property <bool> busy;
     in property <int> countdown;
+    in property <int> active-count;
+    in property <string> model-name: "Belum terhubung";
+    in property <string> device-spec: "Sambungkan lewat Wireless debugging";
+    in property <string> brand-name: "-";
+    in property <string> size-text: "Hubungkan dulu";
+    in property <string> dpi-text: "Hubungkan dulu";
+    in property <[Item]> tweaks;
+    in property <[Item]> brand-tweaks;
+    in property <[Item]> extreme-tweaks;
+    in property <[Item]> app-items;
+    in property <[string]> apps;
+    in property <[string]> dns-names;
+    in property <int> dns: -1;
+    in property <string> toast-text;
+    in property <bool> toast-ok: true;
+    in property <int> toast-seq;
+    // 0 diam, 1 mencari, 2 tunggu kode, 3 mencocokkan, 4 sudah pairing, 5 menghubungkan, 6 terhubung, 7 gagal
+    in-out property <int> stage;
+    in-out property <string> stage-text;
     in-out property <int> tab;
+    in-out property <int> sheet; // 1 hubungkan, 2 per-app, 3 konfirmasi kembalikan
+    in-out property <bool> manual;
+    in-out property <bool> consent;
     in-out property <float> anim: 1;
     in-out property <float> pct: 10;
-    callback pair(string, string); callback connect(string); callback apply-anim(); callback apply-size(); callback keep(); callback revert(); callback preview();
-    VerticalLayout {
-        if tab == 0: VerticalLayout {
-            alignment: start; spacing: 12px;
-            Image { source: @image-url("../assets/hero.jpg"); image-fit: cover; height: 280px; }
-            VerticalLayout {
-                padding: 20px; spacing: 12px;
-                Label { text: "Gordia"; font-size: 40px; }
-                Label { text: root.status; color: #b7a6aa; }
-                Label { text: "Pairing: buka Wireless debugging dalam layar terbagi, lalu isi IP:port dan kode."; font-size: 13px; }
-                host := LineEdit { placeholder-text: "IP:port pairing"; }
-                code := LineEdit { placeholder-text: "Kode 6 digit"; }
-                Btn { text: "Pair"; enabled: !root.busy; tap => { root.pair(host.text, code.text); } }
-                port := LineEdit { placeholder-text: "IP:port wireless debugging"; }
-                Btn { text: "Hubungkan"; enabled: !root.busy; tap => { root.connect(port.text); } }
+    in-out property <float> dpi-pct: 100;
+    in-out property <string> selected-app;
+    in-out property <string> filter;
+    in-out property <bool> booted;
+
+    callback pair(string, string); callback connect(string);
+    callback auto(string); callback cancel-auto();
+    callback toggle(string); callback app-toggle(string);
+    callback pick-app(string); callback filter-apps();
+    callback preview(); callback apply-anim(); callback set-dns(int);
+    callback apply-screen(bool); callback keep(); callback revert();
+    callback back-state(bool);
+
+    public function go-back() {
+        if root.sheet == 2 && root.selected-app != "" { root.pick-app(""); }
+        else if root.sheet != 0 { root.sheet = 0; }
+        else { root.tab = 0; }
+    }
+    private property <bool> can-back: sheet != 0 || tab != 0;
+    changed can-back => { root.back-state(self.can-back); }
+
+    private property <length> top: root.safe-area-insets.top;
+    private property <length> bottom: root.safe-area-insets.bottom;
+    private property <length> nav-h: 70px + bottom;
+
+    // Latar: dua cahaya lembut, digambar sekali (tidak bergerak).
+    Rectangle { background: @linear-gradient(180deg, #1a0d14 0%, #0b090c 55%); }
+    Rectangle {
+        x: -root.width * 0.3; y: root.height * 0.35; width: root.width * 1.2; height: self.width;
+        background: @radial-gradient(circle, #8c233840 0%, #8c233800 70%);
+    }
+
+    pages := Rectangle {
+        height: root.height - root.nav-h; y: 0; clip: true;
+
+        // ---------- Beranda ----------
+        Scroll {
+            x: (0 - root.tab) * root.width; width: root.width; height: parent.height;
+            animate x { duration: 440ms; easing: cubic-bezier(0.2, 1.08, 0.3, 1); }
+            property <bool> on: root.booted && root.tab == 0;
+            Rectangle {
+                height: root.height * 0.40;
+                Image {
+                    x: -20px; width: root.width; height: parent.height;
+                    source: @image-url("../assets/hero.jpg"); image-fit: cover;
+                    transform-scale: root.booted ? 1 : 1.22;
+                    animate transform-scale { duration: 1100ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+                }
+                Rectangle { x: -20px; width: root.width; background: @linear-gradient(180deg, #0b090c99 0%, #0b090c00 30%, #0b090c00 55%, #100a0ff2 100%); }
+                Title { x: 0; y: root.top + 10px; text: "Gordia"; font-size: 50px; }
+                Rectangle {
+                    x: parent.width - self.width; y: root.top + 24px; width: 128px; height: 32px; border-radius: 16px;
+                    background: #17111699; border-width: 1px; border-color: #f5efe933;
+                    Rectangle { x: 12px; y: 12px; width: 8px; height: 8px; border-radius: 4px; background: root.ready ? Theme.ok : Theme.gold; animate background { duration: Theme.slow; } }
+                    Text { x: 26px; height: parent.height; vertical-alignment: center; text: root.ready ? "Terhubung" : "Terputus"; color: Theme.ivory; font-size: 12px; }
+                }
+            }
+            Reveal {
+                shown: parent.on; order: 1;
+                Card {
+                    Section { text: "PERANGKAT"; height: 14px; }
+                    Label { text: root.model-name; font-size: 22px; font-weight: 600; }
+                    Caption { text: root.device-spec; }
+                    Button {
+                        text: root.ready ? "Sambung ulang" : "Hubungkan perangkat";
+                        tap => { root.manual = false; root.sheet = 1; }
+                    }
+                }
+            }
+            Reveal {
+                shown: parent.on; order: 2;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Press {
+                        height: 92px; tap => { root.tab = 1; }
+                        Text { x: 16px; y: 14px; text: root.active-count; color: Theme.bright; font-size: 34px; font-weight: 600; }
+                        Caption { x: 16px; y: 60px; text: "Tweak aktif"; }
+                    }
+                    Press {
+                        height: 92px; tap => { root.tab = 2; }
+                        Text { x: 16px; y: 20px; width: parent.width - 24px; overflow: elide; text: root.brand-name; color: Theme.gold; font-size: 20px; font-weight: 600; }
+                        Caption { x: 16px; y: 60px; text: "Merek HP"; }
+                    }
+                }
+            }
+            Reveal {
+                shown: parent.on; order: 3;
+                Caption { text: "Nilai asli dicatat sebelum diubah, jadi semuanya bisa dikembalikan."; }
             }
         }
-        if tab == 1: VerticalLayout {
-            alignment: start; padding: 20px; spacing: 14px;
-            Label { text: "Tweak"; font-size: 34px; }
-            Label { text: "Skala animasi: " + round(root.anim * 10) / 10 + "×"; }
-            Slider { minimum: 0; maximum: 2; value <=> root.anim; }
-            Btn { text: "Terapkan animasi"; enabled: root.ready && !root.busy; tap => { root.apply-anim(); } }
-            Label { text: "Downscale seluruh layar: " + round(root.pct) + "%"; }
-            Slider { minimum: 0; maximum: 50; value <=> root.pct; changed => { root.preview(); } }
-            Label { text: root.size-text; font-size: 24px; color: #ff6b78; }
-            Btn { text: "Terapkan resolusi"; enabled: root.ready && !root.busy; tap => { root.apply-size(); } }
-            if root.countdown > 0: Btn { text: "Pertahankan (" + root.countdown + ")"; tap => { root.keep(); } }
-        }
-        if tab == 2: VerticalLayout {
-            alignment: start; padding: 20px; spacing: 14px;
-            Label { text: "Perangkat"; font-size: 34px; }
-            Label { text: root.status; }
-            Btn { text: "Kembalikan ke nilai asli"; danger: true; enabled: root.ready && !root.busy; tap => { root.revert(); } }
-        }
-        Rectangle { vertical-stretch: 1; }
-        HorizontalLayout {
-            height: 60px;
-            for name[i] in ["Beranda", "Tweak", "Perangkat"]: Rectangle {
-                background: #2a1019;
-                Rectangle { y: 0; height: 3px; background: root.tab == i ? #e5485d : transparent; }
-                Text { text: name; color: root.tab == i ? #f5efe9 : #b7a6aa; }
-                TouchArea { clicked => { root.tab = i; } }
+
+        // ---------- Tweak ----------
+        Scroll {
+            x: (1 - root.tab) * root.width; width: root.width; height: parent.height;
+            animate x { duration: 440ms; easing: cubic-bezier(0.2, 1.08, 0.3, 1); }
+            property <bool> on: root.booted && root.tab == 1;
+            Rectangle { height: root.top + 60px; Title { x: 0; y: root.top + 12px; text: "Tweak"; } }
+            Reveal {
+                shown: parent.on; order: 0;
+                Card {
+                    Info { name: "Skala animasi"; value: round(root.anim * 10) / 10 + "×"; }
+                    Slider { minimum: 0; maximum: 2; value <=> root.anim; }
+                    Button { text: "Terapkan animasi"; enabled: root.ready && !root.busy; tap => { root.apply-anim(); } }
+                }
             }
+            Reveal {
+                shown: parent.on; order: 1;
+                Card {
+                    Info { name: "Downscale layar " + round(root.pct) + "%"; value: root.size-text; }
+                    Slider { minimum: 0; maximum: 50; value <=> root.pct; changed => { root.preview(); } }
+                    Button { text: "Terapkan resolusi"; enabled: root.ready && !root.busy && root.countdown == 0; tap => { root.apply-screen(false); } }
+                }
+            }
+            Reveal {
+                shown: parent.on; order: 2;
+                Card {
+                    Info { name: "DPI " + round(root.dpi-pct) + "%"; value: root.dpi-text; }
+                    Slider { minimum: 80; maximum: 120; value <=> root.dpi-pct; changed => { root.preview(); } }
+                    Button { text: "Terapkan DPI"; enabled: root.ready && !root.busy && root.countdown == 0; tap => { root.apply-screen(true); } }
+                }
+            }
+            Reveal {
+                shown: parent.on; order: 3;
+                Card {
+                    Label { text: "Private DNS"; font-weight: 600; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Chip { text: "Asli"; on: root.dns < 0; enabled: root.ready && !root.busy; tap => { root.set-dns(-1); } }
+                        for name[i] in root.dns-names: Chip { text: name; on: root.dns == i; enabled: root.ready && !root.busy; tap => { root.set-dns(i); } }
+                    }
+                }
+            }
+            Section { text: "PER APLIKASI"; }
+            Press {
+                height: 72px; enabled: root.ready; tap => { root.selected-app = ""; root.sheet = 2; }
+                Text { x: 18px; y: 15px; text: "Pilih aplikasi"; color: Theme.ivory; font-size: 15px; font-weight: 600; }
+                Text { x: 18px; y: 40px; text: "Game Mode, downscale game, ANGLE, debloat…"; color: Theme.mauve; font-size: 12px; }
+                Text { x: parent.width - 30px; height: parent.height; vertical-alignment: center; text: "›"; color: Theme.bright; font-size: 26px; }
+            }
+            Section { text: "SEMUA HP"; }
+            for item in root.tweaks: TweakRow { item: item; allowed: !root.busy; tap => { root.toggle(item.id); } }
+            Section { text: "KHUSUS MEREK"; }
+            for item in root.brand-tweaks: TweakRow { item: item; allowed: !root.busy; tap => { root.toggle(item.id); } }
+            Section { text: "EXTREME"; }
+            Press {
+                height: 56px; fill: root.consent ? Theme.glass-on : Theme.glass; tap => { root.consent = !root.consent; }
+                Text { x: 18px; height: parent.height; vertical-alignment: center; text: "Saya paham risikonya"; color: Theme.danger; font-size: 14px; font-weight: 600; }
+                Toggle { x: parent.width - 62px; y: 14px; on: root.consent; }
+            }
+            for item in root.extreme-tweaks: TweakRow { item: item; allowed: !root.busy && (root.consent || item.on); tap => { root.toggle(item.id); } }
+        }
+
+        // ---------- Perangkat ----------
+        Scroll {
+            x: (2 - root.tab) * root.width; width: root.width; height: parent.height;
+            animate x { duration: 440ms; easing: cubic-bezier(0.2, 1.08, 0.3, 1); }
+            property <bool> on: root.booted && root.tab == 2;
+            Rectangle { height: root.top + 60px; Title { x: 0; y: root.top + 12px; text: "Perangkat"; } }
+            Reveal {
+                shown: parent.on; order: 0;
+                Card {
+                    Info { name: "Model"; value: root.model-name; }
+                    Info { name: "Merek"; value: root.brand-name; }
+                    Info { name: "Layar"; value: root.ready ? root.device-spec : "-"; }
+                    Info { name: "Tweak aktif"; value: root.active-count; }
+                }
+            }
+            Reveal {
+                shown: parent.on; order: 1;
+                Button { text: "Sambungkan"; ghost: true; tap => { root.manual = false; root.sheet = 1; } }
+            }
+            Reveal {
+                shown: parent.on; order: 2;
+                Button { text: "Kembalikan ke nilai asli"; enabled: root.ready && !root.busy; tap => { root.sheet = 3; } }
+            }
+            Reveal {
+                shown: parent.on; order: 3;
+                Caption { text: "Kembalikan dulu sebelum mencopot Gordia, karena catatan nilai asli ikut terhapus.\nDibuat dengan Slint."; }
+            }
+        }
+    }
+
+    // ---------- Navigasi bawah ----------
+    Rectangle {
+        y: root.height - root.nav-h; height: root.nav-h; background: #1c1015f2;
+        Rectangle { y: 0; height: 1px; background: Theme.line; }
+        Rectangle {
+            property <length> cell: root.width / 3;
+            x: root.tab * cell + (cell - 64px) / 2; y: 9px; width: 64px; height: 34px; border-radius: 17px; background: #e5485d2e;
+            animate x { duration: 480ms; easing: cubic-bezier(0.3, 1.55, 0.45, 1); }
+        }
+        for name[i] in ["Beranda", "Tweak", "Perangkat"]: Rectangle {
+            x: i * root.width / 3; width: root.width / 3; height: 70px;
+            NavIcon {
+                x: (parent.width - self.width) / 2; y: 14px; kind: i;
+                tint: root.tab == i ? Theme.bright : Theme.dim;
+                animate tint { duration: Theme.normal; }
+                transform-scale: ta.pressed ? 0.75 : root.tab == i ? 1.12 : 1;
+                animate transform-scale { duration: 420ms; easing: cubic-bezier(0.3, 2.2, 0.45, 1); }
+            }
+            Text { y: 46px; width: parent.width; horizontal-alignment: center; text: name; font-size: 11px; color: root.tab == i ? Theme.ivory : Theme.dim; animate color { duration: Theme.normal; } }
+            ta := TouchArea { clicked => { root.tab = i; } }
+        }
+    }
+
+    // ---------- Dock hitung mundur ----------
+    Rectangle {
+        x: 14px; width: root.width - 28px; height: 84px; border-radius: 22px;
+        y: root.countdown > 0 ? root.height - root.nav-h - 96px : root.height + 10px;
+        animate y { duration: 480ms; easing: cubic-bezier(0.2, 1.3, 0.35, 1); }
+        background: #3a121efa; border-width: 1px; border-color: #ff8a7566;
+        Label { x: 18px; y: 16px; text: "Layar sementara"; font-weight: 600; }
+        Caption { x: 18px; y: 40px; text: "Balik dalam " + root.countdown + " detik"; }
+        Button { x: parent.width - 134px; y: 14px; width: 120px; height: 46px; text: "Pertahankan"; enabled: !root.busy; tap => { root.keep(); } }
+        Rectangle {
+            x: 18px; y: parent.height - 12px; height: 4px; border-radius: 2px; background: Theme.bright;
+            width: (parent.width - 36px) * max(0, root.countdown - 1) / 13;
+            animate width { duration: root.countdown >= 14 ? 300ms : 1000ms; easing: linear; }
+        }
+    }
+
+    // ---------- Sheet: hubungkan ----------
+    Sheet {
+        open: root.sheet == 1; heading: "Hubungkan"; inset: root.bottom;
+        wanted: root.manual ? root.height * 0.92 : root.height * 0.70;
+        close => { root.sheet = 0; }
+        Scroll {
+            Caption { text: "Aktifkan Wi-Fi dan Wireless debugging di Opsi pengembang."; }
+            Rectangle {
+                height: 64px; border-radius: 18px; background: #ffffff0d;
+                Spinner { x: 10px; y: 10px; active: root.sheet == 1 && ((root.stage >= 1 && root.stage <= 3) || root.stage == 5 || root.busy); visible: self.active; }
+                Label {
+                    x: 62px; width: parent.width - 74px; height: parent.height; vertical-alignment: center; font-size: 13px;
+                    text: root.stage-text == "" ? "Belum ada proses." : root.stage-text;
+                    color: root.stage == 7 ? Theme.danger : Theme.ivory;
+                }
+            }
+            if !root.manual: Button {
+                text: "1. Pairing lewat notifikasi";
+                tap => { root.auto("startPairing"); }
+            }
+            if !root.manual: Caption { text: "Buka \"Pair device with pairing code\", lalu ketik kodenya di notifikasi Gordia. Cukup sekali per HP."; }
+            if !root.manual: Button { text: "2. Hubungkan otomatis"; ghost: true; enabled: !root.busy; tap => { root.auto("startConnect"); } }
+            if !root.manual && root.stage > 0 && root.stage < 4: Button { text: "Batalkan"; ghost: true; tap => { root.cancel-auto(); root.stage = 0; root.stage-text = ""; } }
+            Button { text: root.manual ? "Kembali ke otomatis" : "Isi manual IP:port"; ghost: true; tap => { root.manual = !root.manual; } }
+            if root.manual: VerticalLayout {
+                spacing: 10px;
+                host := Field { hint: "IP:port pairing"; }
+                code := Field { hint: "Kode 6 digit"; kind: InputType.number; }
+                Button { text: "Pair"; enabled: !root.busy; tap => { root.pair(host.text, code.text); } }
+                port := Field { hint: "IP:port wireless debugging"; }
+                Button { text: "Hubungkan"; enabled: !root.busy; tap => { root.connect(port.text); } }
+            }
+        }
+    }
+
+    // ---------- Sheet: per aplikasi ----------
+    Sheet {
+        open: root.sheet == 2; heading: root.selected-app == "" ? "Aplikasi" : "Tweak app"; inset: root.bottom;
+        wanted: root.height * 0.88;
+        close => { root.sheet = 0; }
+        if root.selected-app == "": Scroll {
+            Field { hint: "Cari nama paket"; text <=> root.filter; edited => { root.filter-apps(); } }
+            for pkg in root.apps: Press {
+                height: 50px; radius: 16px; tap => { root.pick-app(pkg); }
+                Text { x: 16px; width: parent.width - 32px; height: parent.height; vertical-alignment: center; text: pkg; color: Theme.ivory; font-size: 13px; overflow: elide; }
+            }
+        }
+        if root.selected-app != "": Scroll {
+            Caption { text: root.selected-app; }
+            Button { text: "‹ Ganti aplikasi"; ghost: true; tap => { root.pick-app(""); } }
+            for item in root.app-items: TweakRow { item: item; allowed: !root.busy; tap => { root.app-toggle(item.id); } }
+        }
+    }
+
+    // ---------- Sheet: konfirmasi ----------
+    Sheet {
+        open: root.sheet == 3; heading: "Kembalikan?"; inset: root.bottom; wanted: 280px + root.bottom;
+        close => { root.sheet = 0; }
+        Scroll {
+            Label { text: "Semua tweak yang kamu nyalakan akan dikembalikan ke nilai asli HP."; }
+            Button { text: "Ya, kembalikan"; enabled: !root.busy; tap => { root.sheet = 0; root.revert(); } }
+            Button { text: "Batal"; ghost: true; tap => { root.sheet = 0; } }
+        }
+    }
+
+    // ---------- Sibuk ----------
+    Rectangle {
+        x: (root.width - self.width) / 2; width: 160px; height: 52px; border-radius: 26px;
+        y: root.busy ? root.top + 8px : -70px;
+        animate y { duration: 420ms; easing: cubic-bezier(0.2, 1.4, 0.4, 1); }
+        background: #22171df7; border-width: 1px; border-color: #f5efe933;
+        Spinner { x: 8px; y: 4px; active: root.busy; }
+        Text { x: 64px; height: parent.height; vertical-alignment: center; text: "Memproses…"; color: Theme.ivory; font-size: 13px; }
+    }
+
+    // ---------- Toast ----------
+    property <bool> toast-on;
+    changed toast-seq => { root.toast-on = true; hide.running = false; hide.running = true; }
+    hide := Timer { interval: 2800ms; running: false; triggered => { root.toast-on = false; self.running = false; } }
+    Rectangle {
+        x: 20px; width: root.width - 40px; height: msg.preferred-height + 28px; border-radius: 18px;
+        y: root.toast-on ? root.top + 66px : root.top + 40px;
+        opacity: root.toast-on ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate y { duration: 420ms; easing: cubic-bezier(0.2, 1.6, 0.4, 1); }
+        animate opacity { duration: Theme.normal; }
+        background: #22171dfa; border-width: 1px; border-color: root.toast-ok ? #9fd4b866 : #ff8a7599;
+        msg := Label { x: 16px; y: 14px; width: parent.width - 32px; text: root.toast-text; font-size: 13px; }
+    }
+
+    // ---------- Layar loading ----------
+    property <bool> loading: true;
+    property <duration> born;
+    property <float> t: loading ? min(1, (animation-tick() - born) / 1100ms) : 1;
+    init => { root.born = animation-tick(); }
+    Timer { interval: 1150ms; running: root.loading; triggered => { root.loading = false; root.booted = true; } }
+    Rectangle {
+        opacity: root.loading ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: 420ms; easing: ease-in; }
+        background: Theme.ink;
+        TouchArea { enabled: root.loading; }
+        Rectangle {
+            x: (parent.width - self.width) / 2; y: parent.height / 2 - 110px; width: 150px; height: 150px;
+            for i in 14: Rectangle {
+                property <angle> a: i * 25.7deg + root.t * 300deg;
+                property <length> r: 42px + 30px * (1 - (1 - root.t) * (1 - root.t));
+                property <length> d: 4px + mod(i, 7) * 1px;
+                x: 75px + r * cos(a) - d / 2; y: 75px + r * sin(a) - d / 2; width: d; height: d; border-radius: d / 2;
+                background: mod(i, 5) == 0 ? Theme.gold : Theme.bright;
+                opacity: min(1, root.t * 3) * (0.35 + mod(i, 7) * 0.1);
+            }
+            Title { x: 0; y: 0; width: parent.width; height: parent.height; horizontal-alignment: center; vertical-alignment: center; text: "G"; font-size: 56px + 20px * min(1, root.t * 2); opacity: min(1, root.t * 2.5); }
+        }
+        Title { y: parent.height / 2 + 62px - 16px * min(1, root.t * 1.6); width: parent.width; horizontal-alignment: center; text: "Gordia"; opacity: clamp(root.t * 2 - 0.5, 0, 1); }
+        Rectangle {
+            x: (parent.width - self.width) / 2; y: parent.height / 2 + 122px; width: 160px * root.t; height: 3px; border-radius: 2px;
+            background: @linear-gradient(90deg, #8c233800 0%, #ff6b78 50%, #8c233800 100%);
         }
     }
 }

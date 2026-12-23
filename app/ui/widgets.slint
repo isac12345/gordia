@@ -1,0 +1,225 @@
+import { Theme, Item } from "theme.slint";
+
+export component Label inherits Text {
+    color: Theme.ivory; font-size: 15px; wrap: word-wrap;
+}
+export component Caption inherits Label { color: Theme.mauve; font-size: 13px; }
+export component Title inherits Text {
+    color: Theme.ivory; font-family: "Instrument Serif"; font-size: 36px;
+}
+export component Section inherits Text {
+    color: Theme.gold; font-size: 11px; font-weight: 600; letter-spacing: 1.6px; height: 26px; vertical-alignment: bottom;
+}
+
+// Muncul bertahap: geser naik + memudar masuk.
+export component Reveal inherits Rectangle {
+    in property <bool> shown;
+    in property <int> order;
+    height: body.preferred-height;
+    body := Rectangle {
+        y: root.shown ? 0px : 34px;
+        height: root.height;
+        opacity: root.shown ? 1 : 0;
+        animate y { duration: Theme.slow; delay: root.shown ? root.order * 60ms : 0ms; easing: cubic-bezier(0.18, 1.25, 0.4, 1); }
+        animate opacity { duration: Theme.normal; delay: root.shown ? root.order * 60ms : 0ms; easing: ease-out; }
+        inner := VerticalLayout { @children }
+    }
+    preferred-height: inner.preferred-height;
+}
+
+// Dasar semua yang bisa ditekan: mengecil saat ditekan + riak dari titik sentuh.
+export component Press inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <brush> fill: Theme.glass;
+    in property <length> radius: 20px;
+    in property <brush> edge: Theme.rim;
+    callback tap;
+    out property <bool> down: ta.pressed;
+
+    private property <bool> rippling;
+    private property <duration> start;
+    private property <length> px;
+    private property <length> py;
+    // animation-tick hanya dibaca saat riak berjalan, jadi layar diam tidak digambar ulang.
+    private property <float> p: rippling ? min(1, (animation-tick() - start) / 480ms) : 0;
+
+    transform-scale: ta.pressed ? 0.955 : 1;
+    animate transform-scale { duration: ta.pressed ? 90ms : 420ms; easing: cubic-bezier(0.2, 1.9, 0.4, 1); }
+    opacity: enabled ? 1 : 0.45;
+    animate opacity { duration: Theme.normal; }
+
+    Rectangle {
+        border-radius: root.radius; background: root.fill; border-width: 1px; border-color: transparent; clip: true;
+        animate background { duration: Theme.normal; }
+        if root.rippling: Rectangle {
+            property <length> r: 16px + (root.width * 1.15) * (1 - (1 - root.p) * (1 - root.p));
+            x: root.px - r; y: root.py - r; width: 2 * r; height: 2 * r; border-radius: r;
+            background: #fff7f1; opacity: 0.22 * (1 - root.p);
+        }
+        Rectangle { border-radius: root.radius; border-width: 1px; border-color: root.edge; }
+    }
+    @children
+    stop := Timer { interval: 500ms; running: root.rippling; triggered => { root.rippling = false; } }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.tap(); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.px = self.mouse-x; root.py = self.mouse-y;
+                root.start = animation-tick(); root.rippling = true;
+            }
+        }
+    }
+}
+
+export component Button inherits Press {
+    in property <string> text;
+    in property <bool> ghost;
+    height: 52px; min-width: 96px; radius: 18px;
+    fill: ghost ? Theme.glass : Theme.action;
+    Text { text: root.text; color: Theme.ivory; font-size: 15px; font-weight: 600; }
+}
+
+export component Toggle inherits Rectangle {
+    in property <bool> on;
+    width: 46px; height: 28px; border-radius: 14px;
+    background: on ? Theme.carmine : #ffffff1f;
+    animate background { duration: Theme.normal; }
+    Rectangle {
+        x: root.on ? 21px : 3px; y: 3px; width: 22px; height: 22px; border-radius: 11px; background: #fff7f1;
+        animate x { duration: 420ms; easing: cubic-bezier(0.3, 1.8, 0.45, 1); }
+    }
+}
+
+export component TweakRow inherits Press {
+    in property <Item> item;
+    in property <bool> allowed: true;
+    height: 72px;
+    enabled: item.locked == "" && allowed;
+    fill: item.on ? Theme.glass-on : Theme.glass;
+    Rectangle {
+        x: 0; y: (parent.height - self.height) / 2; width: 4px; border-radius: 2px; background: Theme.bright;
+        height: root.item.on ? 36px : 0px;
+        animate height { duration: 420ms; easing: cubic-bezier(0.3, 1.8, 0.45, 1); }
+    }
+    Text { x: 18px; y: 15px; width: root.width - 90px; text: root.item.name; color: Theme.ivory; font-size: 15px; font-weight: 600; overflow: elide; }
+    Text {
+        x: 18px; y: 40px; width: root.width - 90px; overflow: elide; font-size: 12px;
+        text: root.item.locked != "" ? "Terkunci · " + root.item.locked : root.item.desc;
+        color: root.item.locked != "" ? Theme.gold : Theme.mauve;
+    }
+    Toggle { x: root.width - self.width - 16px; y: (root.height - self.height) / 2; on: root.item.on; }
+}
+
+export component Slider inherits Rectangle {
+    in-out property <float> value;
+    in property <float> minimum;
+    in property <float> maximum: 1;
+    in property <bool> enabled: true;
+    callback changed();
+    height: 44px;
+    private property <float> ratio: clamp((value - minimum) / (maximum - minimum), 0, 1);
+    private property <length> span: self.width - 28px;
+    opacity: enabled ? 1 : 0.45;
+    Rectangle { x: 14px; y: 19px; width: root.span; height: 6px; border-radius: 3px; background: #ffffff1c; }
+    Rectangle {
+        x: 14px; y: 19px; width: root.span * root.ratio; height: 6px; border-radius: 3px;
+        background: @linear-gradient(90deg, #8c2338 0%, #ff6b78 100%);
+    }
+    Rectangle {
+        property <length> d: ta.pressed ? 30px : 22px;
+        animate d { duration: 320ms; easing: cubic-bezier(0.3, 1.9, 0.45, 1); }
+        x: 14px + root.span * root.ratio - d / 2; y: 22px - d / 2; width: d; height: d; border-radius: d / 2;
+        background: #fff7f1; border-width: 6px; border-color: Theme.carmine;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        function set() {
+            root.value = root.minimum + clamp((self.mouse-x - 14px) / root.span, 0, 1) * (root.maximum - root.minimum);
+            root.changed();
+        }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { self.set(); } }
+        moved => { if self.pressed { self.set(); } }
+    }
+}
+
+export component Field inherits Rectangle {
+    in property <string> hint;
+    in property <InputType> kind: InputType.text;
+    in-out property <string> text <=> input.text;
+    callback edited();
+    height: 50px; border-radius: 16px; background: #ffffff0f;
+    border-width: 1px; border-color: input.has-focus ? Theme.carmine : Theme.line;
+    animate border-color { duration: Theme.normal; }
+    if input.text == "": Text { x: 16px; height: parent.height; vertical-alignment: center; text: root.hint; color: Theme.dim; font-size: 14px; }
+    input := TextInput {
+        x: 16px; width: parent.width - 32px; height: parent.height; vertical-alignment: center;
+        color: Theme.ivory; font-size: 15px; single-line: true; input-type: root.kind;
+        edited => { root.edited(); }
+    }
+}
+
+export component Spinner inherits Rectangle {
+    in property <bool> active: true;
+    width: 44px; height: 44px;
+    private property <angle> turn: active ? animation-tick() / 900ms * 360deg : 0deg;
+    for i in 6: Rectangle {
+        property <angle> a: root.turn + i * 34deg;
+        property <length> d: 9px - i * 1px;
+        x: parent.width / 2 + 16px * cos(a) - d / 2; y: parent.height / 2 + 16px * sin(a) - d / 2;
+        width: d; height: d; border-radius: d / 2; background: Theme.bright; opacity: 1 - i * 0.14;
+    }
+}
+
+// Bottom sheet: naik dengan pegas, latar meredup, bisa ditarik turun untuk menutup.
+export component Sheet inherits Rectangle {
+    in property <bool> open;
+    in property <string> heading;
+    in property <length> wanted: 600px;
+    in property <length> inset;
+    callback close;
+    private property <length> drag;
+    visible: scrim.opacity > 0.01;
+
+    scrim := Rectangle {
+        background: #05030699; opacity: root.open ? 1 : 0;
+        animate opacity { duration: Theme.normal; }
+        TouchArea { enabled: root.open; clicked => { root.close(); } }
+    }
+    panel := Rectangle {
+        height: min(root.wanted, root.height - 40px);
+        y: root.open ? root.height - self.height + root.drag : root.height + 20px;
+        animate y { duration: grip.pressed ? 0ms : 460ms; easing: cubic-bezier(0.16, 1.12, 0.3, 1); }
+        border-top-left-radius: 30px; border-top-right-radius: 30px;
+        background: Theme.sheet; border-width: 1px; border-color: #f5efe926; clip: true;
+        TouchArea { }
+        Rectangle {
+            height: 160px; y: 0;
+            background: @linear-gradient(180deg, #5a1f3266 0%, #5a1f3200 100%);
+        }
+        Rectangle { x: (parent.width - self.width) / 2; y: 10px; width: 44px; height: 5px; border-radius: 3px; background: #f5efe955; }
+        Title { x: 22px; y: 24px; text: root.heading; font-size: 30px; }
+        grip := TouchArea {
+            height: 68px; y: 0;
+            moved => { if self.pressed { root.drag = max(0px, root.drag + self.mouse-y - self.pressed-y); } }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.up {
+                    if root.drag > 90px { root.close(); }
+                    root.drag = 0px;
+                }
+            }
+        }
+        Rectangle { y: 72px; height: parent.height - 72px - root.inset; @children }
+    }
+}
+
+// Halaman yang bisa digulir.
+export component Scroll inherits Flickable {
+    content-height: max(self.height, column.preferred-height);
+    content-width: self.width;
+    column := VerticalLayout {
+        width: root.width; alignment: start; spacing: 10px;
+        padding-left: 20px; padding-right: 20px; padding-bottom: 24px;
+        @children
+    }
+}

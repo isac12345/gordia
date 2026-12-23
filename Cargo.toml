@@ -1,8 +1,14 @@
 [workspace]
-resolver="2"
-members=["core","app"]
+resolver = "2"
+members = ["core", "app"]
+exclude = ["vendor"]
+
+# Slint mematikan semua animasi kalau skala animasi HP 0. Salinan ini menghilangkan aturan itu.
+[patch.crates-io]
+i-slint-backend-android-activity = { path = "vendor/i-slint-backend-android-activity" }
+
 [profile.release]
-opt-level="z"
-lto=true
-strip=true
-codegen-units=1
+opt-level = 2
+lto = true
+strip = true
+codegen-units = 1

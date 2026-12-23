@@ -1,118 +1,246 @@
 mod adb;
-use gordia_core::*;
-use slint::ComponentHandle;
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::{Arc, Mutex}, time::Duration};
+mod engine;
+#[cfg(target_os = "android")]
+mod android;
+
+use engine::Pending;
+use gordia_core::catalog::{Brand, Tweak, ALL, APP_ACTIONS};
+use gordia_core::{scaled, DNS};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::{atomic::{AtomicBool, Ordering}, Mutex}, time::Duration};
 slint::include_modules!();
 
-#[derive(Default)]
-struct State { addr: String, phys: Option<(u32, u32)> }
-type Shared = Arc<Mutex<State>>;
+pub(crate) static CAN_BACK: AtomicBool = AtomicBool::new(false);
+static UI: Mutex<Option<slint::Weak<App>>> = Mutex::new(None);
+
+/// Jalankan sesuatu di thread UI, kalau UI sedang hidup.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn on_ui(f: impl FnOnce(App) + Send + 'static) {
+    let weak = UI.lock().ok().and_then(|u| u.clone());
+    if let Some(w) = weak { let _ = w.upgrade_in_event_loop(f); }
+}
+#[cfg(target_os = "android")]
+pub(crate) fn push_stage(stage: i32, message: String) {
+    on_ui(move |ui| {
+        ui.set_stage(stage);
+        ui.set_stage_text(message.into());
+    });
+}
+#[cfg(target_os = "android")]
+pub(crate) fn push_connected(message: String) {
+    on_ui(move |ui| {
+        ui.set_stage(6);
+        ui.set_sheet(0);
+        refresh(&ui);
+        toast(&ui, &message, true);
+    });
+}
+#[cfg(target_os = "android")]
+pub(crate) fn push_back() { on_ui(|ui| ui.invoke_go_back()); }
+
+fn platform(method: &str) -> bool {
+    #[cfg(target_os = "android")]
+    { android::call(method); true }
+    #[cfg(not(target_os = "android"))]
+    { let _ = method; false }
+}
+
+fn toast(ui: &App, message: &str, ok: bool) {
+    ui.set_toast_text(message.into());
+    ui.set_toast_ok(ok);
+    ui.set_toast_seq(ui.get_toast_seq() + 1);
+}
+
+fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> { ModelRc::new(VecModel::from(v)) }
+
+fn preview(ui: &App) {
+    let s = engine::state();
+    ui.set_size_text(match s.size {
+        Some(p) => { let (a, b) = scaled(p, ui.get_pct().round() as u32); format!("{}×{} → {a}×{b}", p.0, p.1) }
+        None => "Hubungkan dulu".into(),
+    }.into());
+    ui.set_dpi_text(match s.density {
+        Some(d) => format!("{d} → {} dpi", d * ui.get_dpi_pct().round() as u32 / 100),
+        None => "Hubungkan dulu".into(),
+    }.into());
+}
+
+fn apps(ui: &App) {
+    let s = engine::state();
+    let snap = engine::snapshot();
+    let mut list = s.apps.clone();
+    // App yang kita nonaktifkan tidak muncul di daftar "aktif", tapi harus tetap bisa dihidupkan.
+    list.extend(snap.0.keys().filter_map(|k| k.strip_prefix("on:disable:")).map(String::from));
+    list.sort();
+    list.dedup();
+    let filter = ui.get_filter().to_ascii_lowercase();
+    ui.set_apps(model(list.into_iter().filter(|p| p.to_ascii_lowercase().contains(&filter)).map(SharedString::from).collect()));
+}
+
+fn app_items(ui: &App) {
+    let pkg = ui.get_selected_app().to_string();
+    let Some(dev) = engine::state().device else { return };
+    let snap = engine::snapshot();
+    ui.set_app_items(model(APP_ACTIONS.iter().map(|a| Item {
+        id: a.id.into(), name: a.name.into(), desc: a.desc.into(), extreme: false,
+        locked: a.locked(&dev).unwrap_or_default().into(),
+        on: snap.on(&a.key(&pkg)) == Some(pkg.as_str()),
+    }).collect()));
+}
+
+/// Samakan seluruh tampilan dengan keadaan sebenarnya.
+fn refresh(ui: &App) {
+    let s = engine::state();
+    let snap = engine::snapshot();
+    ui.set_ready(s.device.is_some());
+    ui.set_active_count(snap.active_count() as i32);
+    if let Some(d) = &s.device {
+        ui.set_model_name(s.model.clone().into());
+        let size = s.size.map(|(w, h)| format!("{w}×{h} · ")).unwrap_or_default();
+        ui.set_device_spec(format!("{size}{} Hz · API {}", d.max_hz, d.sdk).into());
+        ui.set_brand_name(match Brand::detect(&d.manufacturer) {
+            Brand::Other => d.manufacturer.clone(),
+            b => b.name().into(),
+        }.into());
+    }
+    let item = |t: &Tweak| Item {
+        id: t.id.into(), name: t.name.into(), desc: t.desc.into(), extreme: t.extreme,
+        locked: match &s.device { Some(d) => t.locked(d).unwrap_or_default(), None => "Hubungkan dulu".into() }.into(),
+        on: snap.on(t.id).is_some(),
+    };
+    ui.set_tweaks(model(ALL.iter().filter(|t| !t.extreme && t.brand.is_none()).map(item).collect()));
+    ui.set_brand_tweaks(model(ALL.iter().filter(|t| t.brand.is_some()).map(item).collect()));
+    ui.set_extreme_tweaks(model(ALL.iter().filter(|t| t.extreme).map(item).collect()));
+    ui.set_dns(snap.on("dns").and_then(|v| v.parse().ok()).unwrap_or(-1));
+    if let Some(v) = snap.on("anim").and_then(|v| v.parse().ok()) { ui.set_anim(v); }
+    if ui.get_countdown() == 0 {
+        ui.set_pct(snap.on("size").and_then(|v| v.parse().ok()).unwrap_or(10.0));
+        ui.set_dpi_pct(snap.on("dpi").and_then(|v| v.parse().ok()).unwrap_or(100.0));
+    }
+    preview(ui);
+    apps(ui);
+    app_items(ui);
+}
 
 /// Kerja jaringan di thread lain, hasilnya dikirim balik ke UI.
-fn job(ui: &App, f: impl FnOnce(&tokio::runtime::Runtime) -> adb::Res<String> + Send + 'static, done: fn(&App)) {
+fn job<T: Send + 'static>(ui: &App, f: impl FnOnce() -> Result<T, String> + Send + 'static, done: impl FnOnce(&App, T) + Send + 'static) {
+    if ui.get_busy() { return; }
     ui.set_busy(true);
-    ui.set_status("Memproses…".into());
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let r = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())
-            .and_then(|rt| f(&rt));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("kesalahan dalam".into()));
         let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.set_busy(false);
-            match r { Ok(m) => { ui.set_status(m.into()); done(&ui) } Err(e) => ui.set_status(format!("Gagal: {e}").into()) }
+            match r { Ok(v) => done(&ui, v), Err(e) => toast(&ui, &format!("Gagal: {e}"), false) }
+            refresh(&ui);
         });
     });
 }
-fn exec(rt: &tokio::runtime::Runtime, dir: &PathBuf, addr: &str, cmds: &[String]) -> adb::Res<Vec<String>> {
-    rt.block_on(async {
-        tokio::time::timeout(Duration::from_secs(20), adb::run(dir, addr, cmds)).await.map_err(|_| "waktu habis".to_string())?
-    })
-}
-fn load(dir: &PathBuf) -> Snapshot { Snapshot::parse(&std::fs::read_to_string(dir.join("asli.txt")).unwrap_or_default()) }
+fn say(ui: &App, message: String) { toast(ui, &message, true) }
 
 pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
+    engine::init(&dir);
     let ui = App::new()?;
-    let st = Shared::default();
-    let timer = Rc::new(RefCell::new(slint::Timer::default()));
+    if let Ok(mut u) = UI.lock() { *u = Some(ui.as_weak()); }
+    ui.set_dns_names(model(DNS.iter().map(|d| SharedString::from(d.0)).collect()));
+    let timer = Rc::new(slint::Timer::default());
+    let pending: Rc<RefCell<Option<Pending>>> = Rc::default();
 
-    let (w, d) = (ui.as_weak(), dir.clone());
+    let w = ui.as_weak();
     ui.on_pair(move |addr, code| {
-        let (d, addr, code) = (d.clone(), addr.to_string(), code.to_string());
-        job(&w.unwrap(), move |rt| {
-            rt.block_on(async { tokio::time::timeout(Duration::from_secs(20), adb::pair(&d, &addr, &code)).await.map_err(|_| "waktu habis".to_string())? })?;
-            Ok("Pairing berhasil. Sekarang hubungkan.".into())
-        }, |_| {});
+        let (addr, code) = (addr.to_string(), code.to_string());
+        job(&w.unwrap(), move || engine::pair(&addr, &code), |ui, m| { ui.set_stage(4); ui.set_stage_text(m.clone().into()); say(ui, m) });
     });
-    let (w, d, s) = (ui.as_weak(), dir.clone(), st.clone());
+    let w = ui.as_weak();
     ui.on_connect(move |addr| {
-        let (d, s, addr) = (d.clone(), s.clone(), addr.to_string());
-        job(&w.unwrap(), move |rt| {
-            let mut cmds: Vec<String> = ANIM_KEYS.iter().map(|k| format!("settings get global {k}")).collect();
-            cmds.push("wm size".into());
-            cmds.push("getprop ro.product.model".into());
-            let out = exec(rt, &d, &addr, &cmds)?;
-            let mut snap = load(&d);
-            for (k, v) in ANIM_KEYS.iter().zip(&out) { snap.record(k, v); }
-            snap.record_wm(&out[3]);
-            std::fs::write(d.join("asli.txt"), snap.dump()).map_err(|e| e.to_string())?;
-            let mut s = s.lock().unwrap();
-            s.addr = addr;
-            s.phys = physical_size(&out[3]);
-            Ok(format!("Terhubung: {}. Nilai asli dicatat.", out[4].trim()))
-        }, |ui| { ui.set_ready(true); ui.invoke_preview(); });
+        let addr = addr.to_string();
+        job(&w.unwrap(), move || engine::connect(&addr), |ui, m| { ui.set_stage(6); ui.set_sheet(0); say(ui, m) });
     });
-    let (w, s) = (ui.as_weak(), st.clone());
-    ui.on_preview(move || {
+    let w = ui.as_weak();
+    ui.on_auto(move |method| {
         let ui = w.unwrap();
-        if let Some(p) = s.lock().unwrap().phys {
-            let (a, b) = scaled(p, ui.get_pct().round() as u32);
-            ui.set_size_text(format!("{}×{} → {a}×{b}", p.0, p.1).into());
-        }
+        ui.set_stage(1);
+        ui.set_stage_text("Menyiapkan…".into());
+        if !platform(&method) { toast(&ui, "Hanya jalan di Android", false); }
     });
-    let (w, d, s) = (ui.as_weak(), dir.clone(), st.clone());
+    ui.on_cancel_auto(|| { platform("stopPairing"); });
+    let w = ui.as_weak();
+    ui.on_toggle(move |id| {
+        let id = id.to_string();
+        job(&w.unwrap(), move || engine::toggle(&id), say);
+    });
+    let w = ui.as_weak();
+    ui.on_app_toggle(move |id| {
+        let ui = w.unwrap();
+        let (id, pkg) = (id.to_string(), ui.get_selected_app().to_string());
+        if id == "compile" { toast(&ui, "Compile bisa makan beberapa menit", true); }
+        job(&ui, move || engine::app_toggle(&id, &pkg), say);
+    });
+    let w = ui.as_weak();
+    ui.on_pick_app(move |p| { let ui = w.unwrap(); ui.set_selected_app(p); app_items(&ui); });
+    let w = ui.as_weak();
+    ui.on_filter_apps(move || apps(&w.unwrap()));
+    let w = ui.as_weak();
+    ui.on_preview(move || preview(&w.unwrap()));
+    let w = ui.as_weak();
     ui.on_apply_anim(move || {
         let ui = w.unwrap();
-        let (d, addr, cmds) = (d.clone(), s.lock().unwrap().addr.clone(), anim_cmds(ui.get_anim()));
-        job(&ui, move |rt| { exec(rt, &d, &addr, &cmds)?; Ok("Animasi diterapkan".into()) }, |_| {});
+        let v = (ui.get_anim() * 10.0).round() / 10.0;
+        job(&ui, move || engine::set_anim(v), say);
     });
-    let (w, d, s, t) = (ui.as_weak(), dir.clone(), st.clone(), timer.clone());
-    ui.on_apply_size(move || {
+    let w = ui.as_weak();
+    ui.on_set_dns(move |i| job(&w.unwrap(), move || engine::set_dns(i), say));
+
+    // Hitung mundur 15 detik untuk ukuran layar dan DPI.
+    let (w, t, p) = (ui.as_weak(), timer.clone(), pending.clone());
+    ui.on_apply_screen(move |is_dpi| {
         let ui = w.unwrap();
-        let (addr, phys) = { let s = s.lock().unwrap(); (s.addr.clone(), s.phys) };
-        let Some(phys) = phys else { return ui.set_status("Resolusi HP tidak terbaca".into()) };
-        let back = load(&d).restore().into_iter().find(|c| c.starts_with("wm ")).unwrap_or("wm size reset".into());
-        let cmd = resize_cmd(scaled(phys, ui.get_pct().round() as u32), &back);
-        let d = d.clone();
-        job(&ui, move |rt| { exec(rt, &d, &addr, &[cmd])?; Ok("Balik otomatis kalau tidak dipertahankan".into()) }, |_| {});
-        ui.set_countdown(14);
-        let w = ui.as_weak();
-        t.borrow().start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
-            if let Some(ui) = w.upgrade() { if ui.get_countdown() > 0 { ui.set_countdown(ui.get_countdown() - 1) } }
+        if ui.get_countdown() > 0 { return toast(&ui, "Pertahankan atau tunggu dulu", false); }
+        let pct = if is_dpi { ui.get_dpi_pct() } else { ui.get_pct() }.round() as u32;
+        let (w, t, p) = (ui.as_weak(), t.clone(), p.clone());
+        // Timer dan Pending hanya hidup di thread UI, jadi hasil dijemput lewat timer pendek.
+        let slot = std::sync::Arc::new(Mutex::new(None::<Pending>));
+        let out = slot.clone();
+        job(&ui, move || {
+            let r = if is_dpi { engine::set_density(pct) } else { engine::set_size(pct) }?;
+            if let Ok(mut s) = out.lock() { *s = Some(r); }
+            Ok(())
+        }, |ui, ()| ui.set_countdown(14));
+        let poll = t.clone();
+        poll.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
+            let Some(ui) = w.upgrade() else { return };
+            if let Some(v) = slot.lock().ok().and_then(|mut s| s.take()) { *p.borrow_mut() = Some(v); }
+            if ui.get_countdown() > 1 {
+                ui.set_countdown(ui.get_countdown() - 1);
+            } else if ui.get_countdown() == 1 {
+                ui.set_countdown(0);
+                t.stop();
+                if let Some(v) = p.borrow_mut().take() {
+                    let weak = ui.as_weak();
+                    std::thread::spawn(move || {
+                        engine::expired(&v);
+                        let _ = weak.upgrade_in_event_loop(|ui| { refresh(&ui); toast(&ui, "Layar dikembalikan otomatis", true); });
+                    });
+                }
+            } else if !ui.get_busy() {
+                t.stop();
+            }
         });
     });
-    let (w, d, s) = (ui.as_weak(), dir.clone(), st.clone());
+    let w = ui.as_weak();
     ui.on_keep(move || {
-        let ui = w.unwrap();
-        ui.set_countdown(0);
-        let (d, addr) = (d.clone(), s.lock().unwrap().addr.clone());
-        job(&ui, move |rt| { exec(rt, &d, &addr, &[KEEP_CMD.into()])?; Ok("Resolusi dipertahankan".into()) }, |_| {});
+        // Hitungan berhenti hanya setelah HP benar-benar menerima perintah.
     });
-    let (w, d, s) = (ui.as_weak(), dir, st);
+    let (w, t, p) = (ui.as_weak(), timer, pending);
     ui.on_revert(move || {
-        let (d, addr) = (d.clone(), s.lock().unwrap().addr.clone());
-        job(&w.unwrap(), move |rt| {
-            let mut cmds = load(&d).restore();
-            cmds.push(KEEP_CMD.into());
-            exec(rt, &d, &addr, &cmds)?;
-            Ok("Semua kembali ke nilai asli".into())
-        }, |ui| ui.set_countdown(0));
+        let ui = w.unwrap();
+        if ui.get_busy() { return; }
+        t.stop();
+        p.borrow_mut().take();
+        ui.set_countdown(0);
+        job(&ui, engine::revert_all, |ui, m| { ui.set_consent(false); say(ui, m) });
     });
+    ui.on_back_state(|v| CAN_BACK.store(v, Ordering::Relaxed));
+    refresh(&ui);
     ui.run()
-}
-
-#[cfg(target_os = "android")]
-#[unsafe(no_mangle)]
-fn android_main(app: slint::android::AndroidApp) {
-    let dir = app.internal_data_path().expect("folder data");
-    slint::android::init(app).expect("init slint");
-    start(dir).expect("ui");
 }

@@ -3,18 +3,68 @@ on: [push, workflow_dispatch]
 jobs:
   apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - run: rustup target add aarch64-linux-android
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: rustup target add aarch64-linux-android armv7-linux-androideabi
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test -p gordia-core
-      - run: cargo install cargo-apk --locked
-      - name: Build APK
+      - run: cargo install cargo-ndk --version 3.5.4 --locked
+      - name: Rust arm64
         run: |
-          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
-          keytool -genkeypair -keystore /tmp/k.jks -storepass android -keypass android -alias g -keyalg RSA -keysize 2048 -validity 3650 -dname CN=Gordia
-          export CARGO_APK_RELEASE_KEYSTORE=/tmp/k.jks CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android
-          cargo apk build -p gordia --lib --release
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo ndk -t arm64-v8a --platform 30 -o android/app/src/main/jniLibs build -p gordia --lib --release
+      - name: Rust armv7 (HP 32-bit)
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo ndk -t armeabi-v7a --platform 30 -o android/app/src/main/jniLibs build -p gordia --lib --release
+      - name: Sertakan libc++ bila dibutuhkan
+        run: |
+          SYS="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          for pair in arm64-v8a:aarch64-linux-android armeabi-v7a:arm-linux-androideabi; do
+            dir="android/app/src/main/jniLibs/${pair%:*}"
+            [ -f "$dir/libgordia.so" ] || continue
+            if "$SYS/bin/llvm-readelf" -d "$dir/libgordia.so" | grep -q libc++_shared; then
+              cp "$SYS/sysroot/usr/lib/${pair#*:}/libc++_shared.so" "$dir/"
+            fi
+          done
+      # Tanpa secret, kunci dibuat sekali lalu disimpan di cache supaya update bisa menimpa versi lama.
+      - uses: actions/cache@v4
+        with:
+          path: ~/gordia-key
+          key: gordia-signing-v1
+      - name: Siapkan kunci tanda tangan
+        env:
+          KEY_B64: ${{ secrets.GORDIA_KEYSTORE_B64 }}
+          KEY_PASS: ${{ secrets.GORDIA_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.GORDIA_KEY_ALIAS }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "GORDIA_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "GORDIA_STORE_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+            echo "GORDIA_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          else
+            mkdir -p ~/gordia-key
+            [ -f ~/gordia-key/cache.jks ] || keytool -genkeypair -keystore ~/gordia-key/cache.jks -storepass android -keypass android -alias g -keyalg RSA -keysize 2048 -validity 10000 -dname CN=Gordia
+            echo "GORDIA_KEYSTORE=$HOME/gordia-key/cache.jks" >> "$GITHUB_ENV"
+            echo "GORDIA_STORE_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "GORDIA_KEY_ALIAS=g" >> "$GITHUB_ENV"
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.7" }
+      - run: gradle -p android :app:assembleRelease --no-daemon
+      - name: Periksa APK
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME"/build-tools/34.0.0/apksigner verify --print-certs "$APK"
+          unzip -l "$APK" | grep -E '\.so|classes'
+          mkdir -p out && cp "$APK" out/gordia.apk && sha256sum out/gordia.apk
       - uses: actions/upload-artifact@v4
         with:
           name: gordia-apk
-          path: target/release/apk/*.apk
+          path: out/gordia.apk

@@ -1,0 +1,24 @@
+// Semua warna dan waktu gerak ada di sini. Ganti tema cukup ubah file ini.
+export struct Item { id: string, name: string, desc: string, on: bool, locked: string, extreme: bool }
+
+export global Theme {
+    out property <color> ink: #0b090c;
+    out property <color> sheet: #171116f7;
+    out property <brush> glass: @linear-gradient(160deg, #5a1f3270 0%, #2a152099 45%, #17111699 100%);
+    out property <brush> glass-on: @linear-gradient(160deg, #b8324880 0%, #5a1f3299 100%);
+    out property <brush> rim: @linear-gradient(180deg, #f5efe94d 0%, #f5efe914 30%, #f5efe908 100%);
+    out property <brush> action: @linear-gradient(150deg, #cc3a55 0%, #8c2338 100%);
+    out property <color> carmine: #e5485d;
+    out property <color> bright: #ff6b78;
+    out property <color> ivory: #f5efe9;
+    out property <color> mauve: #b7a6aa;
+    out property <color> dim: #8d7c81;
+    out property <color> gold: #c9a678;
+    out property <color> ok: #9fd4b8;
+    out property <color> danger: #ff8a75;
+    out property <color> line: #f5efe91f;
+
+    out property <duration> quick: 140ms;
+    out property <duration> normal: 320ms;
+    out property <duration> slow: 520ms;
+}
