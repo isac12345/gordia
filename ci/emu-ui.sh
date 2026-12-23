@@ -20,7 +20,7 @@ tap 500 925; sleep 0.15; shot 1-transisi; sleep 6; shot 2-beranda
 sleep 1; shot 2b-beranda
 tap 500 935; sleep 5; shot 3-tweak
 tap 800 935; sleep 5; shot 4-perangkat
-tap 500 935; sleep 3; adb shell input swipe $((W/2)) $((H*7/10)) $((W/2)) $((H*2/10)) 300; sleep 3; shot 5-tweak-geser
+tap 500 935; sleep 3; shot 5a-tweak; adb shell input swipe $((W/2)) $((H*8/10)) $((W/2)) $((H*3/10)) 2000; sleep 4; shot 5-tweak-geser
 adb shell pidof id.gordia.app && echo "HASIL LULUS | app tetap hidup" || echo "HASIL GAGAL | app mati"
 adb logcat -d | grep -E 'FATAL|panicked|AndroidRuntime|SIGSEGV|SIGABRT|karakter' | tail -30
 adb shell dumpsys gfxinfo id.gordia.app | head -20
@@ -33,6 +33,7 @@ def diff(a,b):
     box=(0,int(a.height*.06),a.width,int(a.height*.4))
     return ImageChops.difference(a.crop(box),b.crop(box)).getbbox() is not None
 print('HASIL', 'LULUS' if diff('2-beranda','2b-beranda') else 'GAGAL', '| karakter bergerak saat skala animasi 0')
+print('HASIL', 'LULUS' if diff('5a-tweak','5-tweak-geser') else 'GAGAL', '| halaman bisa digulir')
 for f in sorted(glob.glob('shots/*.png')):
     im=Image.open(f).convert('RGB'); im.thumbnail((360,800)); o=io.BytesIO(); im.save(o,'JPEG',quality=60)
     print(f'@@SHOT {os.path.basename(f)[:-4]} {base64.b64encode(o.getvalue()).decode()}')
