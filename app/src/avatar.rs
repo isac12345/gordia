@@ -219,13 +219,16 @@ impl Gl {
 
 /// Ukuran tekstur (px) dan bagian gambar yang tampil, untuk kotak selebar `w` x `h` logis.
 fn frame(w: f32, h: f32, scale: f32, crop_x: f32, crop_w: f32, top: f32) -> ((u32, u32), [f32; 4]) {
-    // Dibatasi 720 px supaya GPU lemah tetap 60 fps.
-    let px = (w * scale).min(720.0).max(16.0);
+    // Dibatasi 600 px supaya GPU lemah punya sisa tenaga untuk animasi UI.
+    let px = (w * scale).min(600.0).max(16.0);
     let size = (px.round() as u32, (px * h / w).round().max(16.0) as u32);
     (size, [crop_x, top, crop_w, crop_w * h / w])
 }
 
-pub fn attach(ui: &App) {
+/// Karakter digambar 30 kali per detik; animasi UI tetap mengikuti refresh layar.
+/// Timer yang dikembalikan harus disimpan selama UI hidup.
+#[must_use]
+pub fn attach(ui: &App) -> slint::Timer {
     ui.set_hero(still());
     ui.set_banner(still());
     let weak = ui.as_weak();
@@ -233,7 +236,7 @@ pub fn attach(ui: &App) {
     let mut last = born;
     let mut state: Option<Gl> = None;
     let mut motion = Motion { next: 2.0, start: -9.0, seed: 7, ..Default::default() };
-    let _ = ui.window().set_rendering_notifier(move |stage, api| match stage {
+    let drawn = ui.window().set_rendering_notifier(move |stage, api| match stage {
         RenderingState::RenderingSetup => {
             let GraphicsAPI::NativeOpenGL { get_proc_address } = api else { return };
             // Penunjuk fungsi diberikan Slint untuk konteks GL yang sedang aktif.
@@ -246,26 +249,36 @@ pub fn attach(ui: &App) {
             let (Some(gl), Some(ui)) = (state.as_mut(), weak.upgrade()) else { return };
             let now = Instant::now();
             let (t, dt) = ((now - born).as_secs_f32(), (now - last).as_secs_f32());
+            // Bingkai tambahan (geser, tombol) memakai gambar terakhir.
+            if dt < 0.028 { return; }
             last = now;
             let scale = ui.window().scale_factor();
             let win = ui.window().size().to_logical(scale);
             let (b, g) = motion.step(t, dt, (win.width.max(1.0), win.height.max(1.0)));
             let home = !ui.get_entered() || ui.get_tab() == 0 || ui.get_sliding();
-            if home {
+            // Selagi halaman bergeser gambar ditahan, kecuali slotnya belum pernah digambar.
+            let hold = |slot: usize, gl: &Gl| ui.get_sliding() && gl.targets[slot].is_some();
+            if home && !hold(0, gl) {
                 let (size, view) = frame(win.width, ui.get_hero_h(), scale, 100.0, 660.0, -26.0);
                 if let Some(img) = unsafe { gl.draw(0, size, view, t, b, g, motion.look) } { ui.set_hero(img); }
             }
-            if ui.get_entered() && (ui.get_tab() != 0 || ui.get_sliding()) {
+            if ui.get_entered() && (ui.get_tab() != 0 || ui.get_sliding()) && !hold(1, gl) {
                 let (size, view) = frame(win.width, ui.get_banner_h(), scale, 150.0, 560.0, 6.0);
                 if let Some(img) = unsafe { gl.draw(1, size, view, t, b, g, motion.look) } { ui.set_banner(img); }
             }
-        }
-        RenderingState::AfterRendering => {
-            if let Some(ui) = weak.upgrade() { ui.window().request_redraw(); }
         }
         RenderingState::RenderingTeardown => {
             if let Some(gl) = state.take() { unsafe { gl.free() } }
         }
         _ => {}
     });
+    let timer = slint::Timer::default();
+    if drawn.is_ok() {
+        let weak = ui.as_weak();
+        timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(33), move || {
+            // Saat sheet terbuka karakter tertutup, tidak perlu digambar.
+            if let Some(ui) = weak.upgrade() { if ui.get_sheet() == 0 { ui.window().request_redraw(); } }
+        });
+    }
+    timer
 }

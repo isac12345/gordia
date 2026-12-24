@@ -93,6 +93,7 @@ jobs:
             cp "$SYS/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" android/app/src/main/jniLibs/x86_64/
           fi
           cargo build -p gordia-core --example emu
+          cargo build -p gordia-core --example link
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.7" }
       - run: gradle -p android :app:assembleRelease --no-daemon
@@ -116,4 +117,5 @@ jobs:
           script: |
             adb shell settings put global hide_error_dialogs 1
             ./target/debug/examples/emu
+            bash ci/emu-link.sh
             bash ci/emu-ui.sh

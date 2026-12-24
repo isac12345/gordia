@@ -2,3 +2,8 @@
 name="gordia-core"
 version="0.1.0"
 edition="2021"
+
+# Hanya untuk contoh `link` (uji sambungan ADB di emulator).
+[dev-dependencies]
+libadb = { version = "=0.9.0", features = ["tokio", "pairing", "host-keys"] }
+tokio = { version = "1", features = ["rt", "net", "time"] }

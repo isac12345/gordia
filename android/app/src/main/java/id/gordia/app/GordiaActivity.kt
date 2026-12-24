@@ -7,11 +7,63 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.window.OnBackInvokedDispatcher
+import kotlin.concurrent.thread
 
 /** Activity tipis: UI seluruhnya digambar Rust/Slint. */
 class GordiaActivity : NativeActivity() {
+    private val main = Handler(Looper.getMainLooper())
+    private var search: Mdns? = null
+    private var reconnecting = false
+
+    override fun onResume() {
+        super.onResume()
+        reconnect()
+    }
+
+    /** Sambung lagi tanpa notifikasi: alamat lama dulu, lalu cari port lewat mDNS. Juga dipanggil dari Rust. */
+    fun reconnect() = runOnUiThread {
+        if (!reconnecting && !PairingService.running) {
+            reconnecting = true
+            val dir = filesDir.absolutePath
+            thread {
+                val result = Bridge.nativeReconnect(dir)
+                main.post { if (result == 2) searchPort(dir) else reconnecting = false }
+            }
+        }
+    }
+
+    private fun searchPort(dir: String) {
+        var busy = false
+        var over = false
+        fun finish() {
+            over = true
+            search?.stop()
+            search = null
+            reconnecting = false
+        }
+        search = Mdns(this, "_adb-tls-connect._tcp") { host, port ->
+            if (busy || over) return@Mdns
+            busy = true
+            thread {
+                val error = Bridge.nativeConnect(dir, host, port)
+                main.post {
+                    busy = false
+                    if (error.isEmpty()) finish()
+                }
+            }
+        }.also { it.start() }
+        main.postDelayed({
+            if (!over) {
+                finish()
+                Bridge.nativeStage(Bridge.FAILED, "Could not reconnect. Turn on Wireless debugging, then connect again.")
+            }
+        }, 15_000)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         Bridge.toString() // muat library sebelum NativeActivity memakainya
         super.onCreate(savedInstanceState)
@@ -46,7 +98,7 @@ class GordiaActivity : NativeActivity() {
 
     private fun beginPairing() {
         if (!getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
-            Bridge.nativeStage(Bridge.FAILED, "Notifikasi Gordia dimatikan. Nyalakan dulu, atau isi manual.")
+            Bridge.nativeStage(Bridge.FAILED, "Gordia notifications are off. Turn them on, or enter the details manually.")
             return
         }
         PairingService.start(this, PairingService.PAIR)
@@ -55,6 +107,6 @@ class GordiaActivity : NativeActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) beginPairing()
-        else Bridge.nativeStage(Bridge.FAILED, "Izin notifikasi ditolak. Pakai isi manual IP:port.")
+        else Bridge.nativeStage(Bridge.FAILED, "Notification permission denied. Enter IP:port manually.")
     }
 }

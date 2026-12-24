@@ -31,7 +31,7 @@ pub(crate) fn push_stage(stage: i32, message: String) {
 pub(crate) fn push_connected(message: String) {
     on_ui(move |ui| {
         ui.set_stage(6);
-        ui.set_sheet(0);
+        if ui.get_sheet() == 1 { ui.set_sheet(0); }
         refresh(&ui);
         toast(&ui, &message, true);
     });
@@ -58,11 +58,11 @@ fn preview(ui: &App) {
     let s = engine::state();
     ui.set_size_text(match s.size {
         Some(p) => { let (a, b) = scaled(p, ui.get_pct().round() as u32); format!("{}×{} → {a}×{b}", p.0, p.1) }
-        None => "Hubungkan dulu".into(),
+        None => "Connect first".into(),
     }.into());
     ui.set_dpi_text(match s.density {
         Some(d) => format!("{d} → {} dpi", d * ui.get_dpi_pct().round() as u32 / 100),
-        None => "Hubungkan dulu".into(),
+        None => "Connect first".into(),
     }.into());
 }
 
@@ -106,7 +106,7 @@ fn refresh(ui: &App) {
     }
     let item = |t: &Tweak| Item {
         id: t.id.into(), name: t.name.into(), desc: t.desc.into(), extreme: t.extreme,
-        locked: match &s.device { Some(d) => t.locked(d).unwrap_or_default(), None => "Hubungkan dulu".into() }.into(),
+        locked: match &s.device { Some(d) => t.locked(d).unwrap_or_default(), None => "Connect first".into() }.into(),
         on: snap.on(t.id).is_some(),
     };
     ui.set_tweaks(model(ALL.iter().filter(|t| !t.extreme && t.brand.is_none()).map(item).collect()));
@@ -120,21 +120,30 @@ fn refresh(ui: &App) {
         ui.set_pct(snap.on("size").and_then(|v| v.parse().ok()).unwrap_or(0.0));
         ui.set_dpi_pct(snap.on("dpi").and_then(|v| v.parse().ok()).unwrap_or(100.0));
     }
+    // Tweak Extreme yang masih aktif berarti risikonya sudah disetujui.
+    if ALL.iter().any(|t| t.extreme && snap.on(t.id).is_some()) { ui.set_consent(true); }
     preview(ui);
     apps(ui);
     app_items(ui);
 }
 
 /// Kerja jaringan di thread lain, hasilnya dikirim balik ke UI.
-fn job<T: Send + 'static>(ui: &App, f: impl FnOnce() -> Result<T, String> + Send + 'static, done: impl FnOnce(&App, T) + Send + 'static) {
+fn job<T: Send + 'static>(ui: &App, label: &str, f: impl FnOnce() -> Result<T, String> + Send + 'static, done: impl FnOnce(&App, T) + Send + 'static) {
     if ui.get_busy() { return; }
+    ui.set_busy_text(format!("{label}…").into());
     ui.set_busy(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("kesalahan dalam".into()));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("internal error".into()));
         let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.set_busy(false);
-            match r { Ok(v) => done(&ui, v), Err(e) => toast(&ui, &format!("Gagal: {e}"), false) }
+            match r {
+                Ok(v) => done(&ui, v),
+                Err(e) => {
+                    toast(&ui, &format!("Failed: {e}"), false);
+                    if e.starts_with(adb::LOST) { platform("reconnect"); }
+                }
+            }
             refresh(&ui);
         });
     });
@@ -152,32 +161,34 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
     let w = ui.as_weak();
     ui.on_pair(move |addr, code| {
         let (addr, code) = (addr.to_string(), code.to_string());
-        job(&w.unwrap(), move || engine::pair(&addr, &code), |ui, m| { ui.set_stage(4); ui.set_stage_text(m.clone().into()); say(ui, m) });
+        job(&w.unwrap(), "Pairing", move || engine::pair(&addr, &code), |ui, m| { ui.set_stage(4); ui.set_stage_text(m.clone().into()); say(ui, m) });
     });
     let w = ui.as_weak();
     ui.on_connect(move |addr| {
         let addr = addr.to_string();
-        job(&w.unwrap(), move || engine::connect(&addr), |ui, m| { ui.set_stage(6); ui.set_sheet(0); say(ui, m) });
+        job(&w.unwrap(), "Connecting", move || engine::connect(&addr), |ui, m| { ui.set_stage(6); ui.set_sheet(0); say(ui, m) });
     });
     let w = ui.as_weak();
     ui.on_auto(move |method| {
         let ui = w.unwrap();
         ui.set_stage(1);
-        ui.set_stage_text("Menyiapkan…".into());
-        if !platform(&method) { toast(&ui, "Hanya jalan di Android", false); }
+        ui.set_stage_text("Preparing…".into());
+        if !platform(&method) { toast(&ui, "Only works on Android", false); }
     });
     ui.on_cancel_auto(|| { platform("stopPairing"); });
     let w = ui.as_weak();
     ui.on_toggle(move |id| {
         let id = id.to_string();
-        job(&w.unwrap(), move || engine::toggle(&id), say);
+        let name = Tweak::find(&id).map_or("tweak", |t| t.name);
+        job(&w.unwrap(), &format!("Applying {name}"), move || engine::toggle(&id), say);
     });
     let w = ui.as_weak();
     ui.on_app_toggle(move |id| {
         let ui = w.unwrap();
         let (id, pkg) = (id.to_string(), ui.get_selected_app().to_string());
-        if id == "compile" { toast(&ui, "Compile bisa makan beberapa menit", true); }
-        job(&ui, move || engine::app_toggle(&id, &pkg), say);
+        if id == "compile" { toast(&ui, "Compiling can take a few minutes", true); }
+        let name = APP_ACTIONS.iter().find(|a| a.id == id).map_or("tweak", |a| a.name);
+        job(&ui, &format!("Applying {name}"), move || engine::app_toggle(&id, &pkg), say);
     });
     let w = ui.as_weak();
     ui.on_pick_app(move |p| { let ui = w.unwrap(); ui.set_selected_app(p); app_items(&ui); });
@@ -186,20 +197,20 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
     let w = ui.as_weak();
     ui.on_preview(move || preview(&w.unwrap()));
     let w = ui.as_weak();
-    ui.on_set_dns(move |i| job(&w.unwrap(), move || engine::set_dns(i), say));
+    ui.on_set_dns(move |i| job(&w.unwrap(), "Applying DNS", move || engine::set_dns(i), say));
 
     // Hitung mundur 15 detik untuk ukuran layar dan DPI.
     // `anim` dan `screen` (true = DPI) dijalankan berurutan dalam satu pekerjaan.
     let (w, t, p) = (ui.as_weak(), timer.clone(), pending.clone());
     let apply: Rc<dyn Fn(Option<f32>, Option<(bool, u32)>)> = Rc::new(move |anim, screen| {
         let ui = w.unwrap();
-        if ui.get_countdown() > 0 { return toast(&ui, "Pertahankan atau tunggu dulu", false); }
+        if ui.get_countdown() > 0 { return toast(&ui, "Keep the change or wait first", false); }
         if ui.get_busy() { return; }
         let (w, t, p) = (ui.as_weak(), t.clone(), p.clone());
         // Timer dan Pending hanya hidup di thread UI, jadi hasil dijemput lewat timer pendek.
         let slot = std::sync::Arc::new(Mutex::new(None::<Pending>));
         let out = slot.clone();
-        job(&ui, move || {
+        job(&ui, if screen.is_some() { "Applying display changes" } else { "Applying animation scale" }, move || {
             let mut done = Vec::new();
             if let Some(v) = anim { done.push(engine::set_anim(v)?); }
             match screen {
@@ -232,7 +243,7 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
                     let weak = ui.as_weak();
                     std::thread::spawn(move || {
                         engine::expired(&v);
-                        let _ = weak.upgrade_in_event_loop(|ui| { refresh(&ui); toast(&ui, "Layar dikembalikan otomatis", true); });
+                        let _ = weak.upgrade_in_event_loop(|ui| { refresh(&ui); toast(&ui, "Screen restored automatically", true); });
                     });
                 }
             } else if !ui.get_busy() {
@@ -245,7 +256,7 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
         let ui = w.unwrap();
         let anim = ui.get_anim_dirty().then(|| (ui.get_anim() * 10.0).round() / 10.0);
         let size = ui.get_pct_dirty().then(|| (false, ui.get_pct().round() as u32));
-        if anim.is_none() && size.is_none() { return toast(&ui, "Ketuk kartu di atas untuk memilih nilai dulu", false); }
+        if anim.is_none() && size.is_none() { return toast(&ui, "Tap a card above to pick a value first", false); }
         run(anim, size);
     });
     let w = ui.as_weak();
@@ -257,7 +268,7 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
     let w = ui.as_weak();
     ui.on_keep(move || {
         // Hitungan berhenti hanya setelah HP benar-benar menerima perintah.
-        job(&w.unwrap(), engine::keep, |ui, m| { ui.set_countdown(0); say(ui, m) });
+        job(&w.unwrap(), "Keeping changes", engine::keep, |ui, m| { ui.set_countdown(0); say(ui, m) });
     });
     let (w, t, p) = (ui.as_weak(), timer, pending);
     ui.on_revert(move || {
@@ -266,10 +277,10 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
         t.stop();
         p.borrow_mut().take();
         ui.set_countdown(0);
-        job(&ui, engine::revert_all, |ui, m| { ui.set_consent(false); say(ui, m) });
+        job(&ui, "Restoring", engine::revert_all, |ui, m| { ui.set_consent(false); say(ui, m) });
     });
     ui.on_back_state(|v| CAN_BACK.store(v, Ordering::Relaxed));
     refresh(&ui);
-    avatar::attach(&ui);
+    let _frames = avatar::attach(&ui);
     ui.run()
 }

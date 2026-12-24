@@ -26,15 +26,24 @@ class PairingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val channel = NotificationChannel(CHANNEL, "Pairing", NotificationManager.IMPORTANCE_HIGH)
-        channel.setSound(null, null)
-        channel.setShowBadge(false)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        running = true
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.deleteNotificationChannel("pairing")
+        // Hanya permintaan kode yang boleh muncul sebagai popup; sisanya senyap.
+        for ((id, name, importance) in listOf(
+            Triple(CHANNEL_CODE, "Pairing code", NotificationManager.IMPORTANCE_HIGH),
+            Triple(CHANNEL, "Connection", NotificationManager.IMPORTANCE_LOW),
+        )) {
+            val channel = NotificationChannel(id, name, importance)
+            channel.setSound(null, null)
+            channel.setShowBadge(false)
+            manager.createNotificationChannel(channel)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // startForegroundService wajib dijawab dengan startForeground.
-        startForeground(ID, current ?: build("Menyiapkan…", ""))
+        startForeground(ID, current ?: build("Preparing…", ""))
         when (intent?.action) {
             PAIR -> searchPairing()
             CODE -> {
@@ -56,37 +65,37 @@ class PairingService : Service() {
 
     private fun searchPairing() {
         val mine = next()
-        show("Mencari layanan pairing…", "Buka \"Pair device with pairing code\".")
-        Bridge.nativeStage(Bridge.SEARCHING, "Mencari layanan pairing… Buka \"Pair device with pairing code\".")
+        show("Looking for the pairing service…", "Open \"Pair device with pairing code\".")
+        Bridge.nativeStage(Bridge.SEARCHING, "Looking for the pairing service… Open \"Pair device with pairing code\".")
         mdns = Mdns(this, "_adb-tls-pairing._tcp") { _, port -> if (mine == round) askCode(port) }.also { it.start() }
-        main.postDelayed({ if (mine == round) fail("Layanan pairing tidak ditemukan. Coba lagi atau isi manual.") }, 120_000)
+        main.postDelayed({ if (mine == round) fail("Pairing service not found. Try again or enter it manually.") }, 120_000)
     }
 
     private fun askCode(port: Int) {
         val reply = Intent(this, PairingService::class.java).setAction(CODE).putExtra("port", port)
         val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val pending = PendingIntent.getForegroundService(this, 1, reply, mutable or PendingIntent.FLAG_UPDATE_CURRENT)
-        val input = RemoteInput.Builder(KEY).setLabel("Kode pairing 6 digit").build()
-        val action = Notification.Action.Builder(null, "Ketik kode", pending).addRemoteInput(input).build()
-        show("Masukkan kode pairing", "Kode 6 digit dari dialog Wireless debugging.", action)
-        Bridge.nativeStage(Bridge.WAIT_CODE, "Layanan ditemukan. Isi kode di notifikasi Gordia.")
+        val input = RemoteInput.Builder(KEY).setLabel("6-digit pairing code").build()
+        val action = Notification.Action.Builder(null, "Enter code", pending).addRemoteInput(input).build()
+        show("Enter the pairing code", "The 6-digit code from the Wireless debugging dialog.", action)
+        Bridge.nativeStage(Bridge.WAIT_CODE, "Service found. Enter the code in the Gordia notification.")
     }
 
     private fun submit(code: String, port: Int) {
-        if (code.length != 6 || !code.all { it in '0'..'9' }) return fail("Kode harus 6 digit.")
+        if (code.length != 6 || !code.all { it in '0'..'9' }) return fail("The code must be 6 digits.")
         val mine = next()
-        show("Mencocokkan kode…", "")
-        Bridge.nativeStage(Bridge.VERIFYING, "Mencocokkan kode…")
+        show("Checking the code…", "")
+        Bridge.nativeStage(Bridge.VERIFYING, "Checking the code…")
         val dir = filesDir.absolutePath
         thread {
             val error = Bridge.nativePair(dir, code, port)
             main.post {
                 if (mine != round) return@post
                 if (error.isEmpty()) {
-                    Bridge.nativeStage(Bridge.PAIRED, "Pairing berhasil. Menghubungkan…")
+                    Bridge.nativeStage(Bridge.PAIRED, "Paired. Connecting…")
                     searchConnect()
                 } else {
-                    fail("Pairing gagal: $error")
+                    fail("Pairing failed: $error")
                 }
             }
         }
@@ -94,8 +103,8 @@ class PairingService : Service() {
 
     private fun searchConnect() {
         val mine = next()
-        show("Menghubungkan perangkat…", "")
-        Bridge.nativeStage(Bridge.CONNECTING, "Mencari port Wireless debugging…")
+        show("Connecting device…", "")
+        Bridge.nativeStage(Bridge.CONNECTING, "Looking for the Wireless debugging port…")
         var busy = false
         mdns = Mdns(this, "_adb-tls-connect._tcp") { host, port ->
             if (mine != round || busy) return@Mdns
@@ -105,12 +114,12 @@ class PairingService : Service() {
                 val error = Bridge.nativeConnect(dir, host, port)
                 main.post {
                     if (mine != round) return@post
-                    if (error.isEmpty()) done("Perangkat terhubung", "Kembali ke Gordia.")
-                    else fail("Gagal terhubung: $error. Sudah pairing?")
+                    if (error.isEmpty()) done("Device connected", "Go back to Gordia.")
+                    else fail("Could not connect: $error. Did you pair first?")
                 }
             }
         }.also { it.start() }
-        main.postDelayed({ if (mine == round && !busy) fail("Port tidak ditemukan. Pastikan Wireless debugging aktif.") }, 30_000)
+        main.postDelayed({ if (mine == round && !busy) fail("Port not found. Make sure Wireless debugging is on.") }, 30_000)
     }
 
     private fun command(action: String, request: Int): PendingIntent = PendingIntent.getForegroundService(
@@ -119,7 +128,7 @@ class PairingService : Service() {
 
     private fun build(title: String, text: String, action: Notification.Action? = null, ongoing: Boolean = true): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, GordiaActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val builder = Notification.Builder(this, CHANNEL)
+        val builder = Notification.Builder(this, if (action != null) CHANNEL_CODE else CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_gordia)
             .setColor(0xFFE5485D.toInt())
             .setContentTitle(title)
@@ -130,8 +139,8 @@ class PairingService : Service() {
             .setOngoing(ongoing)
             .setAutoCancel(!ongoing)
         if (action != null) builder.addAction(action)
-        if (ongoing) builder.addAction(Notification.Action.Builder(null, "Batalkan", command(STOP, 2)).build())
-        else builder.addAction(Notification.Action.Builder(null, "Coba lagi", command(PAIR, 3)).build())
+        if (ongoing) builder.addAction(Notification.Action.Builder(null, "Cancel", command(STOP, 2)).build())
+        else builder.addAction(Notification.Action.Builder(null, "Try again", command(PAIR, 3)).build())
         return builder.build()
     }
 
@@ -144,17 +153,16 @@ class PairingService : Service() {
     private fun fail(message: String) {
         next()
         Bridge.nativeStage(Bridge.FAILED, message)
-        val notification = build("Gagal", message, ongoing = false)
+        getSystemService(NotificationManager::class.java).notify(ID + 1, build("Failed", message, ongoing = false))
         end()
-        getSystemService(NotificationManager::class.java).notify(ID + 1, notification)
     }
 
     private fun done(title: String, text: String) {
         next()
         val notification = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat_gordia)
             .setContentTitle(title).setContentText(text).setTimeoutAfter(4000).setAutoCancel(true).build()
-        end()
         getSystemService(NotificationManager::class.java).notify(ID + 1, notification)
+        end()
     }
 
     private fun end() {
@@ -165,10 +173,11 @@ class PairingService : Service() {
     }
 
     /** Batas waktu shortService di Android 14. */
-    override fun onTimeout(startId: Int) = fail("Waktu pairing habis. Coba lagi.")
+    override fun onTimeout(startId: Int) = fail("Pairing timed out. Try again.")
 
     override fun onDestroy() {
         next()
+        running = false
         super.onDestroy()
     }
 
@@ -177,7 +186,10 @@ class PairingService : Service() {
         const val CODE = "id.gordia.app.CODE"
         const val CONNECT = "id.gordia.app.CONNECT"
         const val STOP = "id.gordia.app.STOP"
-        private const val CHANNEL = "pairing"
+        private const val CHANNEL = "connection"
+        private const val CHANNEL_CODE = "pairing_code"
+        @Volatile var running = false
+            private set
         private const val KEY = "code"
         private const val ID = 41
 

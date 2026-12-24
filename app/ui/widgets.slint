@@ -17,11 +17,11 @@ export component Reveal inherits Rectangle {
     in property <int> order;
     height: body.preferred-height;
     body := Rectangle {
-        y: root.shown ? 0px : 34px;
+        y: root.shown ? 0px : 16px;
         height: root.height;
         opacity: root.shown ? 1 : 0;
-        animate y { duration: Theme.slow; delay: root.shown ? root.order * 60ms : 0ms; easing: cubic-bezier(0.18, 1.25, 0.4, 1); }
-        animate opacity { duration: Theme.normal; delay: root.shown ? root.order * 60ms : 0ms; easing: ease-out; }
+        animate y { duration: Theme.normal; delay: root.shown ? root.order * 30ms : 0ms; easing: cubic-bezier(0.05, 0.7, 0.1, 1); }
+        animate opacity { duration: 220ms; delay: root.shown ? root.order * 30ms : 0ms; easing: ease-out; }
         inner := VerticalLayout { @children }
     }
     preferred-height: inner.preferred-height;
@@ -40,10 +40,10 @@ export component Press inherits Rectangle {
     private property <length> px;
     private property <length> py;
     // animation-tick hanya dibaca saat riak berjalan, jadi layar diam tidak digambar ulang.
-    private property <float> p: rippling ? min(1, (animation-tick() - start) / 480ms) : 0;
+    private property <float> p: rippling ? min(1, (animation-tick() - start) / 360ms) : 0;
 
-    transform-scale: ta.pressed ? 0.955 : 1;
-    animate transform-scale { duration: ta.pressed ? 90ms : 420ms; easing: cubic-bezier(0.2, 1.9, 0.4, 1); }
+    transform-scale: ta.pressed ? 0.97 : 1;
+    animate transform-scale { duration: ta.pressed ? 80ms : 220ms; easing: cubic-bezier(0.05, 0.7, 0.1, 1); }
     opacity: enabled ? 1 : 0.45;
     animate opacity { duration: Theme.normal; }
 
@@ -57,7 +57,7 @@ export component Press inherits Rectangle {
         }
     }
     @children
-    stop := Timer { interval: 500ms; running: root.rippling; triggered => { root.rippling = false; } }
+    stop := Timer { interval: 380ms; running: root.rippling; triggered => { root.rippling = false; } }
     ta := TouchArea {
         enabled: root.enabled;
         clicked => { root.tap(); }
@@ -88,7 +88,7 @@ export component Toggle inherits Rectangle {
         property <length> d: root.on ? 24px : 16px;
         x: root.on ? 24px : 8px; y: (parent.height - self.height) / 2; width: d; height: d; border-radius: d / 2;
         background: root.on ? Theme.on-primary : Theme.outline;
-        animate x, d { duration: 420ms; easing: cubic-bezier(0.3, 1.8, 0.45, 1); }
+        animate x, d { duration: 220ms; easing: cubic-bezier(0.2, 0, 0, 1); }
         animate background { duration: Theme.normal; }
     }
 }
@@ -102,12 +102,12 @@ export component TweakRow inherits Press {
     Rectangle {
         x: 0; y: (parent.height - self.height) / 2; width: 4px; border-radius: 2px; background: Theme.primary;
         height: root.item.on ? 36px : 0px;
-        animate height { duration: 420ms; easing: cubic-bezier(0.3, 1.8, 0.45, 1); }
+        animate height { duration: 220ms; easing: cubic-bezier(0.2, 0, 0, 1); }
     }
     Text { x: 18px; y: 15px; width: root.width - 96px; text: root.item.name; color: Theme.on-surface; font-size: 15px; font-weight: 700; overflow: elide; }
     Text {
         x: 18px; y: 40px; width: root.width - 96px; overflow: elide; font-size: 12px;
-        text: root.item.locked != "" ? "Terkunci · " + root.item.locked : root.item.desc;
+        text: root.item.locked != "" ? "Locked · " + root.item.locked : root.item.desc;
         color: root.item.locked != "" ? Theme.primary : Theme.on-variant;
     }
     Toggle { x: root.width - self.width - 16px; y: (root.height - self.height) / 2; on: root.item.on; }
@@ -130,7 +130,7 @@ export component Slider inherits Rectangle {
     }
     Rectangle {
         property <length> d: ta.pressed ? 30px : 22px;
-        animate d { duration: 320ms; easing: cubic-bezier(0.3, 1.9, 0.45, 1); }
+        animate d { duration: 160ms; easing: ease-out; }
         x: 14px + root.span * root.ratio - d / 2; y: 22px - d / 2; width: d; height: d; border-radius: d / 2;
         background: Theme.primary;
     }
@@ -163,13 +163,14 @@ export component Field inherits Rectangle {
 
 export component Spinner inherits Rectangle {
     in property <bool> active: true;
-    width: 44px; height: 44px;
-    private property <angle> turn: active ? animation-tick() / 900ms * 360deg : 0deg;
-    for i in 6: Rectangle {
-        property <angle> a: root.turn + i * 34deg;
-        property <length> d: 9px - i * 1px;
-        x: parent.width / 2 + 16px * cos(a) - d / 2; y: parent.height / 2 + 16px * sin(a) - d / 2;
-        width: d; height: d; border-radius: d / 2; background: Theme.primary; opacity: 1 - i * 0.14;
+    in property <length> size: 44px;
+    width: size; height: size;
+    private property <angle> turn: active ? animation-tick() / 800ms * 360deg : 0deg;
+    for i in 8: Rectangle {
+        property <angle> a: root.turn - i * 45deg;
+        property <length> d: root.size * 0.15;
+        x: (parent.width - d) / 2 + (parent.width - d) / 2 * cos(a); y: (parent.height - d) / 2 + (parent.height - d) / 2 * sin(a);
+        width: d; height: d; border-radius: d / 2; background: Theme.primary; opacity: 1 - i * 0.11;
     }
 }
 
@@ -191,7 +192,7 @@ export component Sheet inherits Rectangle {
     panel := Rectangle {
         height: min(root.wanted, root.height - 40px);
         y: root.open ? root.height - self.height + root.drag : root.height + 20px;
-        animate y { duration: grip.pressed ? 0ms : 460ms; easing: cubic-bezier(0.16, 1.12, 0.3, 1); }
+        animate y { duration: grip.pressed ? 0ms : 300ms; easing: cubic-bezier(0.05, 0.7, 0.1, 1); }
         border-top-left-radius: 30px; border-top-right-radius: 30px;
         background: Theme.surface-low; clip: true;
         TouchArea { }

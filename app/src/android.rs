@@ -42,7 +42,7 @@ pub extern "system" fn Java_id_gordia_app_Bridge_nativeStage<'a>(mut env: JNIEnv
 pub extern "system" fn Java_id_gordia_app_Bridge_nativePair<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, dir: JString<'a>, code: JString<'a>, port: jint) -> jstring {
     let (dir, code) = (text(&mut env, &dir), text(&mut env, &code));
     engine::init(Path::new(&dir));
-    let r = std::panic::catch_unwind(|| engine::pair(&format!("127.0.0.1:{port}"), &code)).unwrap_or_else(|_| Err("pairing gagal".into()));
+    let r = std::panic::catch_unwind(|| engine::pair(&format!("127.0.0.1:{port}"), &code)).unwrap_or_else(|_| Err("pairing failed".into()));
     reply(&mut env, r)
 }
 #[unsafe(no_mangle)]
@@ -51,9 +51,22 @@ pub extern "system" fn Java_id_gordia_app_Bridge_nativeConnect<'a>(mut env: JNIE
     engine::init(Path::new(&dir));
     let r = std::panic::catch_unwind(|| {
         engine::connect(&format!("127.0.0.1:{port}")).or_else(|_| engine::connect(&format!("{host}:{port}")))
-    }).unwrap_or_else(|_| Err("gagal terhubung".into()));
+    }).unwrap_or_else(|_| Err("could not connect".into()));
     if let Ok(m) = &r { crate::push_connected(m.clone()); }
     reply(&mut env, r)
+}
+/// 0 = tidak perlu apa-apa, 1 = tersambung lagi, 2 = port berubah, cari lewat mDNS.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_id_gordia_app_Bridge_nativeReconnect<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, dir: JString<'a>) -> jint {
+    let dir = text(&mut env, &dir);
+    engine::init(Path::new(&dir));
+    if engine::connected() { return 0; }
+    let Some(addr) = engine::saved_addr() else { return 0 };
+    crate::push_stage(5, "Reconnecting…".into());
+    match std::panic::catch_unwind(|| engine::connect(&addr)) {
+        Ok(Ok(m)) => { crate::push_connected(m); 1 }
+        _ => 2,
+    }
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_id_gordia_app_Bridge_nativeBack<'a>(_: JNIEnv<'a>, _: JClass<'a>) -> jboolean {

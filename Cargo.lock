@@ -1191,6 +1191,10 @@ dependencies = [
 [[package]]
 name = "gordia-core"
 version = "0.1.0"
+dependencies = [
+ "libadb",
+ "tokio",
+]
 
 [[package]]
 name = "half"

@@ -16,5 +16,7 @@ object Bridge {
     /** Mengembalikan teks kosong kalau sukses, atau pesan gagal. Memblokir. */
     @JvmStatic external fun nativePair(dir: String, code: String, port: Int): String
     @JvmStatic external fun nativeConnect(dir: String, host: String, port: Int): String
+    /** 0 = tidak perlu, 1 = tersambung lagi, 2 = cari port lewat mDNS. Memblokir. */
+    @JvmStatic external fun nativeReconnect(dir: String): Int
     @JvmStatic external fun nativeBack(): Boolean
 }

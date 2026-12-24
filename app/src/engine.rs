@@ -23,7 +23,7 @@ static BUSY: Mutex<()> = Mutex::new(());
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 pub fn init(dir: &Path) { let _ = DIR.set(dir.to_path_buf()); }
-fn dir() -> Res<&'static PathBuf> { DIR.get().ok_or_else(|| "folder data belum siap".into()) }
+fn dir() -> Res<&'static PathBuf> { DIR.get().ok_or_else(|| "data folder is not ready".into()) }
 pub fn state() -> State { lock(&STATE).clone().unwrap_or_default() }
 
 pub fn snapshot() -> Snapshot {
@@ -37,22 +37,31 @@ fn save(s: &Snapshot) -> Res<()> {
 
 fn block<T>(secs: u64, f: impl std::future::Future<Output = Res<T>>) -> Res<T> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-    rt.block_on(async { tokio::time::timeout(Duration::from_secs(secs), f).await.map_err(|_| "waktu habis".to_string())? })
+    rt.block_on(async { tokio::time::timeout(Duration::from_secs(secs), f).await.map_err(|_| "timed out".to_string())? })
 }
 fn exec_at(addr: &str, cmds: &[String], secs: u64) -> Res<Vec<String>> {
     if cmds.is_empty() { return Ok(Vec::new()); }
-    block(secs, adb::run(dir()?, addr, cmds))
+    let r = adb::run(dir()?, addr, cmds, secs);
+    // Jangan biarkan layar tetap bilang "Connected" kalau sambungannya sudah putus.
+    if r.as_ref().is_err_and(|e| e.starts_with(adb::LOST)) { *lock(&STATE) = None; }
+    r
+}
+pub fn connected() -> bool { state().device.is_some() }
+/// Alamat terakhir yang berhasil, untuk menyambung otomatis.
+pub fn saved_addr() -> Option<String> {
+    let s = std::fs::read_to_string(DIR.get()?.join("link.txt")).ok()?;
+    Some(s.trim().to_string()).filter(|s| !s.is_empty())
 }
 fn addr() -> Res<String> {
     let a = state().addr;
-    if a.is_empty() { Err("belum terhubung".into()) } else { Ok(a) }
+    if a.is_empty() { Err("not connected".into()) } else { Ok(a) }
 }
-fn device() -> Res<Device> { state().device.ok_or_else(|| "belum terhubung".into()) }
+fn device() -> Res<Device> { state().device.ok_or_else(|| "not connected".into()) }
 
 pub fn pair(addr: &str, code: &str) -> Res<String> {
     let _g = lock(&BUSY);
     block(20, adb::pair(dir()?, addr, code))?;
-    Ok("Pairing berhasil. Lanjut hubungkan.".into())
+    Ok("Paired. Now connect.".into())
 }
 
 pub fn connect(addr: &str) -> Res<String> {
@@ -87,7 +96,8 @@ pub fn connect(addr: &str) -> Res<String> {
         size: physical_size(&out[3]), density: physical_density(&out[4]), apps,
         anim: Some(out[9].trim().parse().unwrap_or(1.0)),
     });
-    Ok(format!("Terhubung: {model}"))
+    if let Some(d) = DIR.get() { let _ = std::fs::write(d.join("link.txt"), addr); }
+    Ok(format!("Connected: {model}"))
 }
 
 /// Catat nilai asli lalu terapkan. Catatan disimpan SEBELUM HP diubah.
@@ -109,8 +119,9 @@ fn apply(c: Change, on_value: &str) -> Res<()> {
     save(&snap)
 }
 fn explain(key: &str, error: String) -> String {
-    if key.starts_with("gamemode:") || key.starts_with("gscale:") { return "app ini bukan game yang didukung Game Mode".into(); }
-    if key == "fixed" { return "HP ini tidak mendukung Fixed performance".into(); }
+    if error.starts_with(adb::LOST) { return error; }
+    if key.starts_with("gamemode:") || key.starts_with("gscale:") { return "this app is not a game that supports Game Mode".into(); }
+    if key == "fixed" { return "this phone does not support Fixed performance".into(); }
     error
 }
 fn undo_line(undo: &str) -> String { format!("{{ {undo}; }} || echo GAGAL") }
@@ -118,7 +129,7 @@ fn turn_off(key: &str) -> Res<()> {
     let mut snap = snapshot();
     if let Some(u) = snap.undo(key).map(String::from) {
         let out = exec_at(&addr()?, &[undo_line(&u)], 60)?;
-        if out.iter().any(|o| o.contains("GAGAL")) { return Err("HP menolak mengembalikan nilai lama".into()); }
+        if out.iter().any(|o| o.contains("GAGAL")) { return Err("the phone refused to restore the old value".into()); }
     }
     snap.forget(key);
     save(&snap)
@@ -126,42 +137,42 @@ fn turn_off(key: &str) -> Res<()> {
 
 pub fn toggle(id: &str) -> Res<String> {
     let _g = lock(&BUSY);
-    let t = Tweak::find(id).ok_or("tweak tidak dikenal")?;
+    let t = Tweak::find(id).ok_or("unknown tweak")?;
     if snapshot().on(t.id).is_some() {
         turn_off(t.id)?;
-        return Ok(format!("{} dimatikan", t.name));
+        return Ok(format!("{} turned off", t.name));
     }
     let d = device()?;
     if let Some(why) = t.locked(&d) { return Err(why); }
     apply(t.change(&d), "1")?;
-    Ok(format!("{} dinyalakan", t.name))
+    Ok(format!("{} turned on", t.name))
 }
 
 pub fn app_toggle(action: &str, pkg: &str) -> Res<String> {
     let _g = lock(&BUSY);
-    let a = AppAction::find(action).ok_or("aksi tidak dikenal")?;
+    let a = AppAction::find(action).ok_or("unknown action")?;
     let key = a.key(pkg);
     if snapshot().on(&key) == Some(pkg) {
         turn_off(&key)?;
-        return Ok(format!("{} dimatikan", a.name));
+        return Ok(format!("{} turned off", a.name));
     }
     if let Some(why) = a.locked(&device()?) { return Err(why); }
-    apply(a.change(pkg).ok_or("nama paket tidak valid")?, pkg)?;
-    Ok(format!("{} diterapkan", a.name))
+    apply(a.change(pkg).ok_or("invalid package name")?, pkg)?;
+    Ok(format!("{} applied", a.name))
 }
 
 pub fn set_anim(scale: f32) -> Res<String> {
     let _g = lock(&BUSY);
     apply(anim_change(scale), &format!("{scale:.1}"))?;
-    Ok(format!("Skala animasi {scale:.1}×"))
+    Ok(format!("Animation scale {scale:.1}×"))
 }
 pub fn set_dns(index: i32) -> Res<String> {
     let _g = lock(&BUSY);
     let Ok(i) = usize::try_from(index) else {
         turn_off("dns")?;
-        return Ok("DNS kembali seperti semula".into());
+        return Ok("DNS restored".into());
     };
-    apply(dns_change(i).ok_or("DNS tidak dikenal")?, &i.to_string())?;
+    apply(dns_change(i).ok_or("unknown DNS")?, &i.to_string())?;
     Ok(format!("Private DNS: {}", DNS[i].0))
 }
 
@@ -184,27 +195,27 @@ pub struct Pending { pub key: &'static str, pub before: Option<String> }
 
 pub fn set_size(pct: u32) -> Res<Pending> {
     let _g = lock(&BUSY);
-    let phys = state().size.ok_or("resolusi HP tidak terbaca")?;
+    let phys = state().size.ok_or("could not read the screen resolution")?;
     let before = guarded_apply(size_change(scaled(phys, pct)), &pct.to_string())?;
     Ok(Pending { key: "size", before })
 }
 pub fn set_density(pct: u32) -> Res<Pending> {
     let _g = lock(&BUSY);
-    let phys = state().density.ok_or("DPI HP tidak terbaca")?;
+    let phys = state().density.ok_or("could not read the screen DPI")?;
     let before = guarded_apply(density_change(phys * pct.clamp(80, 120) / 100), &pct.to_string())?;
     Ok(Pending { key: "dpi", before })
 }
 /// Kembali ke resolusi / DPI semula (tanpa hitung mundur).
 pub fn reset_screen(key: &str) -> Res<String> {
     let _g = lock(&BUSY);
-    let name = if key == "dpi" { "DPI" } else { "Resolusi" };
+    let name = if key == "dpi" { "DPI" } else { "Resolution" };
     turn_off(key)?;
-    Ok(format!("{name} kembali semula"))
+    Ok(format!("{name} restored"))
 }
 pub fn keep() -> Res<String> {
     let _g = lock(&BUSY);
     exec_at(&addr()?, &[KEEP_CMD.into()], 20)?;
-    Ok("Dipertahankan".into())
+    Ok("Kept".into())
 }
 /// Dipanggil saat hitung mundur habis: HP sudah balik sendiri, samakan catatannya.
 pub fn expired(p: &Pending) {
@@ -228,6 +239,6 @@ pub fn revert_all() -> Res<String> {
             _ => failed += 1,
         }
     }
-    if failed > 0 { return Err(format!("{failed} setelan gagal dikembalikan, coba lagi")); }
-    Ok("Semua kembali ke nilai asli".into())
+    if failed > 0 { return Err(format!("{failed} settings could not be restored, try again")); }
+    Ok("Everything is back to the original values".into())
 }

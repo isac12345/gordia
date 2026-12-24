@@ -14,7 +14,7 @@ impl Brand {
         else { Brand::Other }
     }
     pub fn name(self) -> &'static str {
-        match self { Brand::Samsung => "Samsung", Brand::Xiaomi => "Xiaomi", Brand::Vivo => "vivo", Brand::Oppo => "Oppo/OnePlus/Realme", Brand::Transsion => "Infinix/Tecno/itel", Brand::Other => "lain" }
+        match self { Brand::Samsung => "Samsung", Brand::Xiaomi => "Xiaomi", Brand::Vivo => "vivo", Brand::Oppo => "Oppo/OnePlus/Realme", Brand::Transsion => "Infinix/Tecno/itel", Brand::Other => "Other" }
     }
 }
 
@@ -47,25 +47,25 @@ const fn b(brand: Brand, id: &'static str, name: &'static str, desc: &'static st
 use Kind::*;
 
 pub const ALL: &[Tweak] = &[
-    t("blur", "Matikan blur", "Kurangi beban GPU di panel sistem", Setting("global", "disable_window_blurs", "1")),
-    t("refresh", "Kunci refresh tinggi", "Paksa layar di Hz tertinggi", Refresh),
-    t("freezer", "Bekukan app cache", "App di latar belakang dihentikan sementara", Setting("global", "cached_apps_freezer", "enabled")),
-    t("phantom", "Longgarkan phantom process", "Proses anak tidak gampang dibunuh", Config("activity_manager", "max_phantom_processes", "2147483647")),
-    t("wifiscan", "Matikan scan Wi-Fi", "Berhenti scan saat Wi-Fi mati", Setting("global", "wifi_scan_always_enabled", "0")),
-    t("blescan", "Matikan scan BLE", "Berhenti scan Bluetooth di latar", Setting("global", "ble_scan_always_enabled", "0")),
-    t("headsup", "Matikan popup notifikasi", "Tidak ada banner saat main", Setting("global", "heads_up_notifications_enabled", "0")),
-    t("dnd", "Jangan Ganggu", "Senyapkan semua gangguan", Cmd("cmd notification set_dnd on", "cmd notification set_dnd off")),
-    t("fb", "Matikan layanan Facebook bawaan", "Installer dan service pra-pasang", Disable(&["com.facebook.appmanager", "com.facebook.services", "com.facebook.system"])),
-    b(Brand::Samsung, "sem", "Samsung: respons CPU", "Sumber komunitas", Setting("global", "sem_enhanced_cpu_responsiveness", "1")),
-    b(Brand::Samsung, "rdp", "Samsung: batas performa", "Sumber komunitas", Setting("global", "restricted_device_performance", "0,0")),
-    b(Brand::Samsung, "bixby", "Samsung: matikan Bixby", "Asisten bawaan", Disable(&["com.samsung.android.bixby.agent"])),
-    b(Brand::Xiaomi, "msa", "Xiaomi: matikan iklan & analitik", "MSA dan Analytics MIUI", Disable(&["com.miui.msa.global", "com.miui.analytics"])),
-    b(Brand::Vivo, "vbrowser", "vivo: matikan browser bawaan", "Browser vivo", Disable(&["com.vivo.browser"])),
-    b(Brand::Oppo, "hbrowser", "Oppo: matikan browser bawaan", "Browser HeyTap", Disable(&["com.heytap.browser"])),
-    b(Brand::Transsion, "phoenix", "Transsion: matikan Phoenix", "Browser Phoenix", Disable(&["com.transsion.phoenix"])),
-    x("fixed", "Fixed performance", "Clock stabil, lebih panas", Cmd("cmd power set-fixed-performance-mode-enabled true", "cmd power set-fixed-performance-mode-enabled false")),
-    x("thermal", "Fake thermal", "Bahaya: throttling panas diabaikan", Cmd("cmd thermalservice override-status 0", "cmd thermalservice reset")),
-    x("vulkan", "Paksa Vulkan", "Sebagian app bisa crash", Prop("debug.hwui.renderer", "skiavk")),
+    t("blur", "Disable blur", "Less GPU load in system panels", Setting("global", "disable_window_blurs", "1")),
+    t("refresh", "Lock high refresh", "Force the highest screen Hz", Refresh),
+    t("freezer", "Freeze cached apps", "Pauses apps in the background", Setting("global", "cached_apps_freezer", "enabled")),
+    t("phantom", "Relax phantom process limit", "Child processes get killed less", Config("activity_manager", "max_phantom_processes", "2147483647")),
+    t("wifiscan", "Disable Wi-Fi scanning", "No scans while Wi-Fi is off", Setting("global", "wifi_scan_always_enabled", "0")),
+    t("blescan", "Disable BLE scanning", "No background Bluetooth scans", Setting("global", "ble_scan_always_enabled", "0")),
+    t("headsup", "Disable heads-up popups", "No banners while gaming", Setting("global", "heads_up_notifications_enabled", "0")),
+    t("dnd", "Do Not Disturb", "Silence all interruptions", Cmd("cmd notification set_dnd on", "cmd notification set_dnd off")),
+    t("fb", "Disable built-in Facebook", "Preinstalled installer and services", Disable(&["com.facebook.appmanager", "com.facebook.services", "com.facebook.system"])),
+    b(Brand::Samsung, "sem", "Samsung: CPU response", "Community source", Setting("global", "sem_enhanced_cpu_responsiveness", "1")),
+    b(Brand::Samsung, "rdp", "Samsung: performance limit", "Community source", Setting("global", "restricted_device_performance", "0,0")),
+    b(Brand::Samsung, "bixby", "Samsung: disable Bixby", "Built-in assistant", Disable(&["com.samsung.android.bixby.agent"])),
+    b(Brand::Xiaomi, "msa", "Xiaomi: disable ads & analytics", "MIUI MSA and Analytics", Disable(&["com.miui.msa.global", "com.miui.analytics"])),
+    b(Brand::Vivo, "vbrowser", "vivo: disable stock browser", "vivo Browser", Disable(&["com.vivo.browser"])),
+    b(Brand::Oppo, "hbrowser", "Oppo: disable stock browser", "HeyTap Browser", Disable(&["com.heytap.browser"])),
+    b(Brand::Transsion, "phoenix", "Transsion: disable Phoenix", "Phoenix Browser", Disable(&["com.transsion.phoenix"])),
+    x("fixed", "Fixed performance", "Steady clocks, runs warmer", Cmd("cmd power set-fixed-performance-mode-enabled true", "cmd power set-fixed-performance-mode-enabled false")),
+    x("thermal", "Fake thermal", "Danger: ignores heat throttling", Cmd("cmd thermalservice override-status 0", "cmd thermalservice reset")),
+    x("vulkan", "Force Vulkan", "Some apps may crash", Prop("debug.hwui.renderer", "skiavk")),
 ];
 
 impl Tweak {
@@ -73,11 +73,11 @@ impl Tweak {
     /// Alasan dikunci di HP ini, atau None kalau bisa dipakai.
     pub fn locked(&self, d: &Device) -> Option<String> {
         if let Some(b) = self.brand {
-            if Brand::detect(&d.manufacturer) != b { return Some(format!("Khusus {}", b.name())); }
+            if Brand::detect(&d.manufacturer) != b { return Some(format!("{} only", b.name())); }
         }
         match self.kind {
-            Refresh if d.max_hz <= 60 => Some("Layar HP ini 60 Hz".into()),
-            Disable(pkgs) if !pkgs.iter().any(|p| d.enabled.iter().any(|e| e == p)) => Some("Tidak ada di HP ini".into()),
+            Refresh if d.max_hz <= 60 => Some("This screen is 60 Hz".into()),
+            Disable(pkgs) if !pkgs.iter().any(|p| d.enabled.iter().any(|e| e == p)) => Some("Not on this phone".into()),
             _ => None,
         }
     }
@@ -114,13 +114,13 @@ impl Tweak {
 pub enum AppKind { GameMode, Downscale, Angle, GpuDriver, Compile, NoBackground, Disable }
 pub struct AppAction { pub id: &'static str, pub name: &'static str, pub desc: &'static str, pub kind: AppKind, pub min_sdk: u32 }
 pub const APP_ACTIONS: &[AppAction] = &[
-    AppAction { id: "gamemode", name: "Game Mode performa", desc: "Hanya berefek di game yang didukung", kind: AppKind::GameMode, min_sdk: 31 },
-    AppAction { id: "gscale", name: "Downscale game 70%", desc: "Render game lebih ringan", kind: AppKind::Downscale, min_sdk: 31 },
-    AppAction { id: "angle", name: "Pakai ANGLE", desc: "Satu app saja; bisa bikin glitch", kind: AppKind::Angle, min_sdk: 30 },
-    AppAction { id: "driver", name: "Driver GPU terbaru", desc: "Hanya HP dengan driver GPU terpisah", kind: AppKind::GpuDriver, min_sdk: 30 },
-    AppAction { id: "compile", name: "Compile penuh", desc: "App lebih cepat dibuka, makan storage", kind: AppKind::Compile, min_sdk: 30 },
-    AppAction { id: "nobg", name: "Batasi latar belakang", desc: "Notifikasi bisa telat", kind: AppKind::NoBackground, min_sdk: 30 },
-    AppAction { id: "disable", name: "Nonaktifkan app", desc: "Debloat; bisa diaktifkan lagi", kind: AppKind::Disable, min_sdk: 30 },
+    AppAction { id: "gamemode", name: "Performance Game Mode", desc: "Only works on supported games", kind: AppKind::GameMode, min_sdk: 31 },
+    AppAction { id: "gscale", name: "Downscale game to 70%", desc: "Lighter game rendering", kind: AppKind::Downscale, min_sdk: 31 },
+    AppAction { id: "angle", name: "Use ANGLE", desc: "One app only; may cause glitches", kind: AppKind::Angle, min_sdk: 30 },
+    AppAction { id: "driver", name: "Latest GPU driver", desc: "Needs an updatable GPU driver", kind: AppKind::GpuDriver, min_sdk: 30 },
+    AppAction { id: "compile", name: "Full compile", desc: "Faster app launch, uses storage", kind: AppKind::Compile, min_sdk: 30 },
+    AppAction { id: "nobg", name: "Restrict background", desc: "Notifications may be delayed", kind: AppKind::NoBackground, min_sdk: 30 },
+    AppAction { id: "disable", name: "Disable app", desc: "Debloat; can be re-enabled", kind: AppKind::Disable, min_sdk: 30 },
 ];
 
 /// Nama paket dimasukkan ke shell, jadi hanya karakter aman yang diterima.
@@ -131,8 +131,8 @@ pub fn valid_package(p: &str) -> bool {
 impl AppAction {
     pub fn find(id: &str) -> Option<&'static AppAction> { APP_ACTIONS.iter().find(|a| a.id == id) }
     pub fn locked(&self, d: &Device) -> Option<String> {
-        if d.sdk < self.min_sdk { return Some("Butuh Android 12+".into()); }
-        if self.kind == AppKind::GpuDriver && !d.gpu_driver { return Some("HP ini tidak mendukung".into()); }
+        if d.sdk < self.min_sdk { return Some("Needs Android 12+".into()); }
+        if self.kind == AppKind::GpuDriver && !d.gpu_driver { return Some("Not supported on this phone".into()); }
         None
     }
     /// Kunci catatan. ANGLE dan driver memakai setelan global, jadi satu kunci untuk semua app.
