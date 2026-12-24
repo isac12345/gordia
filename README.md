@@ -1,10 +1,21 @@
-# Gordia (tahap 1)
-Build: push ke GitHub, buka tab Actions > APK > unduh `gordia-apk`.
-Kunci tanda tangan dibuat baru tiap build, jadi uninstall versi lama sebelum pasang yang baru
-(catatan nilai asli ikut terhapus: tekan "Kembalikan ke nilai asli" dulu).
+# Gordia
 
-Pakai: Wi-Fi nyala, buka Wireless debugging dalam layar terbagi, "Pair device with pairing code",
-isi IP:port + kode, lalu isi IP:port halaman utama Wireless debugging dan tekan Hubungkan.
+Aplikasi tweak Android tanpa root dengan UI Material You. Masih beta dan banyak bug.
 
-Belum ada: Shizuku, cari port otomatis, sheet & animasi desain v2, font kustom, tweak lain.
-Slint punya syarat lisensi sendiri; cek sebelum disebar.
+APK terbaru ada di [Releases](https://github.com/isac12345/gordia/releases).
+
+## Status
+
+- Beta, belum stabil. Pakai dengan risiko sendiri.
+- Bug yang diketahui: koneksi harus disambung ulang tiap aplikasi dibuka, toggle Extreme tidak sinkron, tampilan DNS mepet, loading kurang rapi, animasi berat, dan notifikasi pairing bisa muncul saat tweak diaktifkan.
+- Setelah reboot, Wireless debugging mati dan harus dinyalakan lagi.
+
+## Pemasangan
+
+- Android 11 ke atas.
+- Uninstall versi lama dulu karena kunci tanda tangan bisa berubah tiap build.
+- Jalankan "Kembalikan ke nilai asli" sebelum uninstall supaya catatan asli tidak hilang.
+
+## Build
+
+Lewat GitHub Actions (workflow APK).
