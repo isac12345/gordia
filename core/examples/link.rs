@@ -49,10 +49,11 @@ fn main() {
     check(run("echo ok").is_ok(), "tersambung lagi", String::new());
 
     // adbd mati lalu hidup lagi: koneksi lama ketahuan mati dan disambung ulang.
-    let _ = Command::new("adb").args(["shell", "setprop ctl.restart adbd"]).status();
-    let _ = Command::new("adb").arg("wait-for-device").status();
-    std::thread::sleep(Duration::from_secs(5));
+    for arg in ["root", "wait-for-device", "unroot", "wait-for-device"] {
+        let _ = Command::new("adb").arg(arg).status();
+    }
+    let _ = Command::new("bash").arg("ci/tls-forward.sh").status();
     let again = run("echo ok");
-    println!("  setelah adbd restart: {again:?}");
+    check(again.is_ok(), "tersambung lagi setelah adbd restart", format!("{again:?}"));
     println!("TOTAL GAGAL: {fail}");
 }
